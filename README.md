@@ -14,7 +14,7 @@ Slide the tiles, join matching numbers and make 2048. A fast, warm take on the c
 ## Features
 
 - Smooth sliding tiles that never make a fast player wait
-- Arrow keys, WASD or swipes
+- Arrow keys, WASD (ZQSD on AZERTY keyboards) or swipes
 - A leaderboard for this month and one for all time
 - Your game is still there after a refresh
 - Light and dark mode, and soft keyboard-style sounds (off until you turn them on)

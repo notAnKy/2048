@@ -5,6 +5,7 @@ import { Board } from './board';
 import { celebrate, floatPoints } from './effects';
 import { move, newGame, statusOf, type Direction, type GameState } from './engine';
 import { listen } from './input';
+import { showMoveLetters } from './layout';
 import { openLeaders } from './leaders';
 import { playMerge, playOver, playSlide, playWin, setSound, unlockSound } from './sound';
 import {
@@ -411,6 +412,7 @@ addEventListener('pointerup', unlockSound);
 applyTheme(document.documentElement.dataset.theme === 'dark');
 applySound(load('sound') === 'on');
 listen(play, undo);
+showMoveLetters($('move-letters'));
 if (!load('game')) saveClassic(classic);
 showMode();
 

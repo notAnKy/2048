@@ -1,6 +1,6 @@
 import type { Direction } from './engine';
 
-// Physical key positions, so WASD works on AZERTY and other layouts too.
+// Physical key positions, so WASD is ZQSD on an AZERTY keyboard.
 const KEYS: Record<string, Direction> = {
   ArrowUp: 'up',
   ArrowDown: 'down',
@@ -11,6 +11,9 @@ const KEYS: Record<string, Direction> = {
   KeyA: 'left',
   KeyD: 'right',
 };
+
+/** U sits in the same place on AZERTY and QWERTY. Z also works, except where it moves the tiles. */
+const isUndo = ({ code, key }: KeyboardEvent) => code === 'KeyU' || key.toLowerCase() === 'z';
 
 const SWIPE_PX = 22;
 
@@ -26,7 +29,7 @@ export function listen(onMove: (direction: Direction) => void, onUndo: () => voi
     if (direction && !event.ctrlKey && !event.metaKey) {
       event.preventDefault(); // keep arrow keys from scrolling the page
       if (!event.repeat) onMove(direction);
-    } else if (event.key.toLowerCase() === 'z') {
+    } else if (isUndo(event) && !(event.ctrlKey && event.code === 'KeyU')) {
       event.preventDefault();
       onUndo();
     }
