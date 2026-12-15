@@ -7,6 +7,7 @@ import { move, newGame, statusOf, type Direction, type GameState } from './engin
 import { listen } from './input';
 import { showMoveLetters } from './layout';
 import { openLeaders } from './leaders';
+import { syncName } from './profile';
 import { playMerge, playOver, playSlide, playWin, setSound, unlockSound } from './sound';
 import {
   load,
@@ -379,6 +380,14 @@ async function submit(name: string, rename = false): Promise<void> {
   } catch (error) {
     if (game !== ranked || mode !== 'ranked') return;
     if (error instanceof ApiError && error.from) return askToRename(error.from, name);
+    // This tab may have been open since before the name was changed elsewhere.
+    if (error instanceof ApiError && name === load('name')) {
+      const current = await syncName();
+      if (current && current !== name && game === ranked && mode === 'ranked') {
+        ui.saveButton.disabled = false;
+        return submit(current);
+      }
+    }
     if (ui.save.hidden) showSaveForm();
     ui.saveError.textContent = (error as Error).message;
   } finally {
@@ -445,6 +454,7 @@ listen(play, undo);
 showMoveLetters($('move-letters'));
 if (!load('game')) saveClassic(classic);
 showMode();
+void syncName();
 
 // Anonymous visit counts and loading speed, shown in the Vercel dashboard. No cookies.
 if (import.meta.env.PROD) {

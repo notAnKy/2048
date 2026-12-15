@@ -41,9 +41,26 @@ async function run(working: string, action: () => Promise<string>): Promise<void
 }
 
 function setName(name: string): void {
+  const changed = name !== load('name');
   save('name', name);
   show(name);
-  dispatchEvent(new Event('name-changed')); // the save form may be open behind this window
+  if (changed) dispatchEvent(new Event('name-changed')); // it is also shown elsewhere on the page
+}
+
+/**
+ * Asks the server what this player is called, as the name may have been changed
+ * on another device or by the site's owner. Gives null when the player is no
+ * longer known, and undefined when there is nothing to ask or no answer.
+ */
+export async function syncName(): Promise<string | null | undefined> {
+  if (!load('name') || !load('player')) return undefined;
+  try {
+    const name = await whoAmI(playerKey());
+    if (name) setName(name);
+    return name;
+  } catch {
+    return undefined; // the game works without it
+  }
 }
 
 nameForm.onsubmit = (event) => {
@@ -82,18 +99,10 @@ export function openProfile(changed: (boards?: Boards) => void): void {
   const known = load('name');
   show(known);
   dialog.showModal();
-  // The name may have been changed on another device, or forgotten after three months.
-  if (load('player')) {
-    whoAmI(playerKey())
-      .then((name) => {
-        const typing = nameInput.value !== (known ?? '') || status.textContent !== '';
-        if (name === known || typing) return;
-        if (name) setName(name);
-        else show(null);
-        onChange();
-      })
-      .catch(() => {}); // the window works without it
-  }
+  void syncName().then((name) => {
+    if (name === null) show(null); // forgotten after three months away
+    if (name !== undefined && name !== known) onChange();
+  });
 }
 
 $('close-profile').onclick = () => dialog.close();

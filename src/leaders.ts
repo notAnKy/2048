@@ -1,5 +1,5 @@
 import { fetchBoards, type Boards, type LeaderRow } from './api';
-import { openProfile } from './profile';
+import { openProfile, syncName } from './profile';
 import { load } from './storage';
 
 type Period = keyof Boards;
@@ -83,7 +83,10 @@ async function refresh(): Promise<void> {
 
 /** Opens the leaderboard. Pass boards to show what the server just sent. */
 export function openLeaders(latest?: Boards): void {
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) {
+    dialog.showModal();
+    void syncName();
+  }
   if (!latest) return void refresh();
   request++;
   boards = latest;
@@ -96,6 +99,7 @@ for (const key of ['month', 'all'] as const) {
     draw();
   };
 }
+addEventListener('name-changed', draw);
 retry.onclick = () => void refresh();
 $('open-profile').onclick = () => openProfile((latest) => (latest ? openLeaders(latest) : void refresh()));
 $('close-leaders').onclick = () => dialog.close();
