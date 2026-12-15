@@ -11,17 +11,14 @@ describe('pace', () => {
     expect(check(repeat(400, (i) => 180 + ((i * 53) % 240)))).toBeNull(); // relaxed
     expect(check(repeat(900, (i) => 70 + ((i * 29) % 50)))).toBeNull(); // very fast fingers
     expect(check(repeat(300, (i) => (i % 2 ? 15 : 190 + (i % 60))))).toBeNull(); // two keys pressed together
+    expect(check(repeat(170, (i) => [12, 31, 8, 24, 45, 17, 0, 28][i % 8]!))).toBeNull(); // mashing with both hands
+    expect(check(repeat(170, () => 50))).toBeNull(); // mashing in a browser that rounds its clock
+    expect(check(repeat(170, (i) => (i % 3 ? 0 : 60 + (i % 20))))).toBeNull(); // several keys at once
     expect(check(repeat(200, (i) => (i === 90 ? 3_600_000 : 150 + ((i * 31) % 80))))).toBeNull(); // lunch break
   });
 
-  it('refuses superhuman speed, even in one stretch of a slow game', () => {
-    expect(check(repeat(500, (i) => 10 + (i % 7)))).toMatch(/too fast/);
-    expect(check(repeat(500, (i) => (i > 200 && i < 300 ? 20 + (i % 5) : 400 + ((i * 37) % 200))))).toMatch(/too fast/);
-  });
-
-  it('refuses the steady beat of a script, also with pauses added', () => {
-    expect(check(repeat(400, () => 200))).toMatch(/by hand/);
-    expect(check(repeat(400, (i) => (i % 50 === 0 ? 3000 : 250 + (i % 4))))).toMatch(/by hand/);
+  it('refuses speeds no hands can reach', () => {
+    expect(check(repeat(500, (i) => i % 5))).toMatch(/too fast/);
   });
 
   it('refuses invented times', () => {

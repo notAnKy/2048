@@ -250,9 +250,9 @@ describe('protection', () => {
     await db.exec(`create table scores (
       game_id uuid primary key, name text not null, score integer not null, tile integer not null,
       moves integer not null, created_at timestamptz not null default now());
-      insert into scores values (gen_random_uuid(), 'Old Ana', 5000, 512, 300)`);
-    expect((await top()).all).toEqual([{ name: 'Old Ana', score: 5000, tile: 512 }]);
-    expect((await playAndSave('old ana', ANA)).result.body.placement.all.best).toBe(5000);
+      insert into scores values (gen_random_uuid(), 'Old Ana', 900000, 512, 300)`);
+    expect((await top()).all).toEqual([{ name: 'Old Ana', score: 900000, tile: 512 }]);
+    expect((await playAndSave('old ana', ANA)).result.body.placement.all.best).toBe(900000);
   });
 
   it('answers politely when the database is down', async () => {

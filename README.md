@@ -32,7 +32,7 @@ Slide the tiles, join matching numbers and make 2048. A fast, warm take on the c
 There are no accounts, so the server does the checking:
 
 - **Scores are never trusted.** The server deals each ranked game with a signed ticket. At the end the browser sends its moves, and the server replays them to work out the score itself.
-- **Speed and rhythm are checked.** Games played faster than a person can, or with the steady beat of a script, are refused.
+- **Impossible speed is refused,** and key presses made by scripts in the page are ignored.
 - **Nicknames have an owner.** The first browser to save a name keeps it. After three months without playing, the name and its scores are deleted and the name is free again.
 - **Requests are limited** per network, and nicknames are filtered for hate, violence and scams.
 
