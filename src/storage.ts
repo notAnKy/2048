@@ -1,10 +1,25 @@
-import { SIZE, type GameState } from './engine';
+import { replay, SIZE, type GameState } from './engine';
 
 const PREFIX = '2048:';
 
-export interface SavedGame {
+export interface ClassicGame {
   state: GameState;
   history: GameState[];
+}
+
+export interface Placement {
+  name: string;
+  /** Best score ever saved under this name. */
+  best: number;
+  rank: number;
+}
+
+export interface RankedGame {
+  state: GameState;
+  /** Signed by the server; proves which seed this game was dealt. */
+  token: string;
+  /** Set once the score is on the leaderboard. */
+  placement: Placement | null;
 }
 
 /** Storage can be blocked or full (private windows); the game must still run. */
@@ -44,9 +59,9 @@ function isGameState(value: unknown): value is GameState {
   return cells.size === state.tiles.length && ids.size === state.tiles.length;
 }
 
-export function loadGame(): SavedGame | null {
+export function loadClassic(): ClassicGame | null {
   try {
-    const saved = JSON.parse(load('game') ?? 'null') as Partial<SavedGame> | null;
+    const saved = JSON.parse(load('game') ?? 'null') as Partial<ClassicGame> | null;
     if (!saved || !isGameState(saved.state)) return null;
     const history = Array.isArray(saved.history) ? saved.history.filter(isGameState) : [];
     return { state: saved.state, history };
@@ -55,4 +70,21 @@ export function loadGame(): SavedGame | null {
   }
 }
 
-export const saveGame = (game: SavedGame) => save('game', JSON.stringify(game));
+export const saveClassic = (game: ClassicGame) => save('game', JSON.stringify(game));
+
+/** Ranked games are rebuilt from their moves, exactly as the server will do. */
+export function loadRanked(): RankedGame | null {
+  try {
+    const { seed, moves, keepPlaying, token, placement } = JSON.parse(load('ranked') ?? '{}');
+    if (!Number.isInteger(seed) || typeof moves !== 'string' || typeof token !== 'string') return null;
+    const state = replay(seed, moves);
+    return state && { state: { ...state, keepPlaying: keepPlaying === true }, token, placement: placement ?? null };
+  } catch {
+    return null;
+  }
+}
+
+export function saveRanked({ state, token, placement }: RankedGame): void {
+  const { seed, moves, keepPlaying } = state;
+  save('ranked', JSON.stringify({ seed, moves, keepPlaying, token, placement }));
+}

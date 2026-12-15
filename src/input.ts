@@ -14,9 +14,13 @@ const KEYS: Record<string, Direction> = {
 
 const SWIPE_PX = 22;
 
+/** True while the player is typing or reading something in front of the board. */
+const busy = (target: EventTarget | null) =>
+  target instanceof HTMLInputElement || document.querySelector('dialog[open]') !== null;
+
 export function listen(onMove: (direction: Direction) => void, onUndo: () => void): void {
   addEventListener('keydown', (event) => {
-    if (event.altKey || event.shiftKey) return;
+    if (event.altKey || event.shiftKey || busy(event.target)) return;
     const direction = KEYS[event.code];
     if (direction && !event.ctrlKey && !event.metaKey) {
       event.preventDefault(); // keep arrow keys from scrolling the page
@@ -33,7 +37,7 @@ export function listen(onMove: (direction: Direction) => void, onUndo: () => voi
   addEventListener('pointerdown', (event) => {
     swiped = false;
     // A second finger means pinch-zoom, not a swipe.
-    start = event.isPrimary ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+    start = event.isPrimary && !busy(event.target) ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
   });
 
   // Reacts as soon as the finger has clearly moved, without waiting for it to lift.

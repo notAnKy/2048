@@ -24,7 +24,7 @@
   <body>
     <main class="game">
       <section class="panel" aria-label="Game controls">
-        <div class="row">
+        <div class="row heading">
           <h1 class="title">2048</h1>
 
           <dl class="scores" id="scores">
@@ -37,6 +37,14 @@
               <dd id="best">0</dd>
             </div>
           </dl>
+        </div>
+
+        <div class="row">
+          <div class="modes" role="group" aria-label="Game mode">
+            <button id="mode-classic" type="button" aria-pressed="true">Classic</button>
+            <button id="mode-ranked" type="button" aria-pressed="false">Ranked</button>
+          </div>
+          <button class="button quiet" id="open-leaders" type="button">Leaderboard</button>
         </div>
 
         <div class="row">
@@ -77,10 +85,29 @@
           role="dialog"
           aria-labelledby="result-title"
           aria-describedby="result-text"
+          tabindex="-1"
           hidden
         >
           <h2 id="result-title"></h2>
           <p id="result-text"></p>
+          <form class="save" id="save" hidden>
+            <label for="nickname">Nickname</label>
+            <div class="save-fields">
+              <input
+                id="nickname"
+                type="text"
+                minlength="2"
+                maxlength="16"
+                required
+                autocomplete="nickname"
+                autocapitalize="words"
+                spellcheck="false"
+                aria-describedby="save-error"
+              />
+              <button class="button" id="save-button" type="submit">Save score</button>
+            </div>
+            <p class="save-error" id="save-error" role="alert"></p>
+          </form>
           <div class="result-actions">
             <button class="button" id="result-primary" type="button"></button>
             <button class="button quiet" id="result-secondary" type="button"></button>
@@ -89,12 +116,29 @@
       </div>
 
       <p class="hint">
-        <span class="for-keys">Use the arrow keys or WASD to slide every tile. Press Z to undo.</span>
-        <span class="for-touch">Swipe anywhere to slide every tile.</span>
-        Matching tiles join.
+        <span class="for-classic">
+          <span class="for-keys">Use the arrow keys or WASD to slide every tile. Press Z to undo.</span>
+          <span class="for-touch">Swipe anywhere to slide every tile.</span>
+          Matching tiles join.
+        </span>
+        <span class="for-ranked">No undo here. Play until no moves are left, then save your score to the leaderboard.</span>
       </p>
 
       <p class="visually-hidden" id="announcer" aria-live="polite"></p>
     </main>
+
+    <dialog class="leaders" id="leaders" aria-labelledby="leaders-title">
+      <div class="leaders-head">
+        <h2 id="leaders-title">Leaderboard</h2>
+        <button class="icon-button" id="close-leaders" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
+        </button>
+      </div>
+      <div class="leaders-message" id="leaders-message">
+        <p></p>
+        <button class="button" type="button">Try again</button>
+      </div>
+      <ol class="leaders-list" id="leaders-list"></ol>
+    </dialog>
   </body>
 </html>

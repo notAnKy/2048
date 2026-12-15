@@ -1,8 +1,22 @@
+import { startRanked, submitScore, type LeaderRow } from './api';
 import { Board } from './board';
+import { celebrate, floatPoints } from './effects';
 import { move, newGame, statusOf, type Direction, type GameState } from './engine';
 import { listen } from './input';
+import { openLeaders } from './leaders';
 import { playMerge, playOver, playSlide, playWin, setSound, unlockSound } from './sound';
-import { load, loadGame, save, saveGame } from './storage';
+import {
+  load,
+  loadClassic,
+  loadRanked,
+  save,
+  saveClassic,
+  saveRanked,
+  type ClassicGame,
+  type RankedGame,
+} from './storage';
+
+type Mode = 'classic' | 'ranked';
 
 const UNDO_LIMIT = 20;
 
@@ -11,6 +25,9 @@ const ui = {
   scores: $('scores'),
   score: $('score'),
   best: $('best'),
+  classic: $<HTMLButtonElement>('mode-classic'),
+  ranked: $<HTMLButtonElement>('mode-ranked'),
+  leaders: $<HTMLButtonElement>('open-leaders'),
   undo: $<HTMLButtonElement>('undo'),
   newGame: $<HTMLButtonElement>('new-game'),
   sound: $<HTMLButtonElement>('sound'),
@@ -20,28 +37,39 @@ const ui = {
   resultText: $('result-text'),
   resultPrimary: $<HTMLButtonElement>('result-primary'),
   resultSecondary: $<HTMLButtonElement>('result-secondary'),
+  save: $<HTMLFormElement>('save'),
+  nickname: $<HTMLInputElement>('nickname'),
+  saveButton: $<HTMLButtonElement>('save-button'),
+  saveError: $('save-error'),
   announcer: $('announcer'),
 };
 
 const board = new Board($('board'), $('tiles'));
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const format = new Intl.NumberFormat('en').format;
 const randomSeed = () => crypto.getRandomValues(new Int32Array(1))[0]!;
 
-const saved = loadGame();
-let state: GameState = saved?.state ?? newGame(randomSeed());
-let history: GameState[] = saved?.history ?? [];
-let best = Math.max(Number(load('best')) || 0, state.score);
+let mode: Mode = load('mode') === 'ranked' ? 'ranked' : 'classic';
+let classic: ClassicGame = loadClassic() ?? { state: newGame(randomSeed()), history: [] };
+/** Null until the server has dealt a first ranked game. */
+let ranked: RankedGame | null = loadRanked();
 
-/* ---------- Saving ---------- */
+const best: Record<Mode, number> = {
+  classic: Math.max(Number(load('best')) || 0, classic.state.score),
+  ranked: Math.max(Number(load('ranked-best')) || 0, ranked?.state.score ?? 0),
+};
+
+const currentState = (): GameState | null => (mode === 'classic' ? classic.state : (ranked?.state ?? null));
+
+/* ---------- Saving on this device ---------- */
 
 let saveTimer = 0;
 
 function saveNow(): void {
   clearTimeout(saveTimer);
   saveTimer = 0;
-  saveGame({ state, history });
-  save('best', String(best));
+  if (mode === 'classic') saveClassic(classic);
+  else if (ranked) saveRanked(ranked);
+  save(mode === 'classic' ? 'best' : 'ranked-best', String(best[mode]));
 }
 
 /** Waits for a pause in play so saving never costs a frame mid-move. */
@@ -61,29 +89,35 @@ document.addEventListener('visibilitychange', () => {
 
 /* ---------- Game ---------- */
 
+function setState(next: GameState): void {
+  if (mode === 'classic') classic.state = next;
+  else if (ranked) ranked.state = next;
+  best[mode] = Math.max(best[mode], next.score);
+}
+
 const remember = (previous: GameState) => {
-  history = [...history, previous].slice(-UNDO_LIMIT);
+  classic.history = [...classic.history, previous].slice(-UNDO_LIMIT);
 };
 
 function play(direction: Direction): void {
   unlockSound();
-  if (statusOf(state) !== 'playing') return;
+  const state = currentState();
+  if (!state || !ui.result.hidden || statusOf(state) !== 'playing') return;
 
   const result = move(state, direction);
   if (!result) {
     board.nudge(direction);
     return;
   }
-  remember(state);
-  state = result.state;
-  best = Math.max(best, state.score);
+  if (mode === 'classic') remember(state);
+  setState(result.state);
 
   board.play(result);
   if (result.merges.length) playMerge(Math.max(...result.merges.map((merge) => merge.value)));
   else playSlide();
-  if (result.gained) floatPoints(result.gained);
+  if (result.gained) floatPoints(ui.score, `+${format(result.gained)}`);
   ui.announcer.textContent = result.gained
-    ? `Plus ${result.gained}. Score ${state.score}.`
+    ? `Plus ${result.gained}. Score ${result.state.score}.`
     : `Moved ${direction}.`;
   update();
   saveSoon();
@@ -91,123 +125,221 @@ function play(direction: Direction): void {
 }
 
 function undo(): void {
-  const previous = history.at(-1);
-  if (!previous) return;
-  const otherGame = previous.seed !== state.seed;
-  history = history.slice(0, -1);
-  state = previous;
-  board.show(state.tiles, otherGame);
-  ui.announcer.textContent = `Undone. Score ${state.score}.`;
+  const previous = classic.history.at(-1);
+  if (mode !== 'classic' || !previous) return;
+  const otherGame = previous.seed !== classic.state.seed;
+  classic = { state: previous, history: classic.history.slice(0, -1) };
+  board.show(previous.tiles, otherGame);
+  ui.announcer.textContent = `Undone. Score ${previous.score}.`;
   update();
   saveSoon();
   showStatus(0);
 }
 
 /** The old game goes into the undo history, so a mistaken tap loses nothing. */
-function startNewGame(): void {
-  if (state.moves) remember(state);
-  state = newGame(randomSeed());
-  board.show(state.tiles, true);
+function newClassicGame(): void {
+  if (classic.state.moves) remember(classic.state);
+  classic.state = newGame(randomSeed());
   ui.announcer.textContent = 'New game.';
-  update();
+  saveSoon();
+  showGame();
+}
+
+let deals = 0;
+
+/** Asks the server for a new game. The old one is kept until that has worked. */
+async function newRankedGame(): Promise<void> {
+  const deal = ++deals;
+  if (!ranked) {
+    board.show([], true);
+    update();
+  }
+  showResult({ title: 'Starting…' });
+  try {
+    const { seed, token } = await startRanked();
+    if (deal !== deals) return;
+    ranked = { state: newGame(seed), token, placement: null };
+    saveRanked(ranked);
+    if (mode !== 'ranked') return;
+    ui.announcer.textContent = 'New ranked game.';
+    showGame();
+  } catch (error) {
+    if (deal !== deals || mode !== 'ranked') return;
+    showResult({
+      title: 'No game yet',
+      text: (error as Error).message,
+      primary: ['Try again', () => void newRankedGame()],
+      secondary: ranked ? ['Back to my game', showGame] : ['Play Classic', () => setMode('classic')],
+    });
+  }
+}
+
+function askForNewGame(): void {
+  if (mode === 'classic') return newClassicGame();
+  if (!ranked || !ranked.state.moves || ranked.placement) return void newRankedGame();
+  showResult({
+    title: 'Start over?',
+    text: 'You will lose this ranked game and its score.',
+    primary: ['Keep this game', showGame],
+    secondary: ['Start over', () => void newRankedGame()],
+  });
+}
+
+function keepPlaying(): void {
+  const state = currentState();
+  if (!state) return;
+  setState({ ...state, keepPlaying: true });
   saveSoon();
   showStatus(0);
 }
 
-function keepPlaying(): void {
-  state = { ...state, keepPlaying: true };
-  saveSoon();
-  showStatus(0);
+function setMode(next: Mode): void {
+  if (next === mode) return;
+  savePending();
+  deals++; // forget any ranked game still on its way
+  mode = next;
+  save('mode', mode);
+  showMode();
 }
 
 /* ---------- Screen ---------- */
 
+function showMode(): void {
+  document.documentElement.dataset.mode = mode;
+  ui.classic.setAttribute('aria-pressed', String(mode === 'classic'));
+  ui.ranked.setAttribute('aria-pressed', String(mode === 'ranked'));
+  if (mode === 'ranked' && !ranked) void newRankedGame();
+  else showGame();
+}
+
+/** Draws the current game from scratch. */
+function showGame(): void {
+  const state = currentState();
+  if (!state) return;
+  board.show(state.tiles, true);
+  update();
+  showStatus(0);
+}
+
 function update(): void {
-  ui.score.textContent = format(state.score);
-  ui.best.textContent = format(best);
-  ui.scores.classList.toggle('long', best >= 100_000);
-  ui.undo.disabled = history.length === 0;
+  ui.score.textContent = format(currentState()?.score ?? 0);
+  ui.best.textContent = format(best[mode]);
+  ui.scores.classList.toggle('long', best[mode] >= 100_000);
+  ui.undo.disabled = classic.history.length === 0;
+}
+
+type Choice = [label: string, action: () => void];
+
+interface Result {
+  title: string;
+  text?: string;
+  /** Shows the nickname form. */
+  form?: boolean;
+  primary?: Choice;
+  secondary?: Choice;
 }
 
 let resultTimer = 0;
 
-/** Shows or hides the win / game over screen, after the last move has landed. */
+function setChoice(button: HTMLButtonElement, choice: Choice | undefined): void {
+  button.hidden = !choice;
+  button.textContent = choice?.[0] ?? '';
+  button.onclick = choice?.[1] ?? null;
+}
+
+function showResult({ title, text = '', form = false, primary, secondary }: Result): void {
+  clearTimeout(resultTimer);
+  ui.resultTitle.textContent = title;
+  ui.resultText.textContent = text;
+  ui.save.hidden = !form;
+  ui.saveError.textContent = '';
+  setChoice(ui.resultPrimary, primary);
+  setChoice(ui.resultSecondary, secondary);
+  ui.result.hidden = false;
+  // With a form, focus stays off the field: keys still being mashed would end up in it.
+  (primary ? ui.resultPrimary : ui.result).focus({ preventScroll: true });
+}
+
+function hideResult(): void {
+  if (ui.result.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+  ui.result.hidden = true;
+}
+
+/** Shows the win or game over screen if there is one, after the last move has landed. */
 function showStatus(delay: number): void {
   clearTimeout(resultTimer);
+  const state = currentState();
+  if (!state) return;
   const status = statusOf(state);
-  if (status === 'playing') {
-    if (ui.result.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
-    ui.result.hidden = true;
+  if (status === 'playing') return hideResult();
+  resultTimer = window.setTimeout(status === 'won' ? showWin : showOver, delay);
+}
+
+function showWin(): void {
+  showResult({
+    title: 'You made 2048!',
+    text: `${format(currentState()!.score)} points so far. How high can you go?`,
+    primary: ['Keep going', keepPlaying],
+    secondary: mode === 'classic' ? ['New game', newClassicGame] : undefined,
+  });
+  playWin();
+  celebrate(ui.result);
+}
+
+function showOver(): void {
+  const { score } = currentState()!;
+  const points = `${format(score)} points`;
+  const text = score === best[mode] ? `${points}, your best yet.` : `You scored ${points}.`;
+
+  if (mode === 'classic') {
+    showResult({
+      title: 'No moves left',
+      text,
+      primary: ['New game', newClassicGame],
+      secondary: classic.history.length ? ['Undo last move', undo] : undefined,
+    });
+  } else if (ranked!.placement) {
+    return showPlacement(); // already saved and already heard
   } else {
-    resultTimer = window.setTimeout(() => showResult(status), delay);
+    ui.nickname.value ||= load('name') ?? '';
+    showResult({ title: 'No moves left', text, form: true, secondary: ['New game', () => void newRankedGame()] });
   }
+  playOver();
 }
 
-function showResult(status: 'won' | 'over'): void {
-  const won = status === 'won';
-  const points = format(state.score);
-  ui.resultTitle.textContent = won ? 'You made 2048!' : 'No moves left';
-  if (won) ui.resultText.textContent = `${points} points so far. How high can you go?`;
-  else if (state.score === best) ui.resultText.textContent = `${points} points, your best yet.`;
-  else ui.resultText.textContent = `You scored ${points} points.`;
-
-  ui.resultPrimary.textContent = won ? 'Keep going' : 'New game';
-  ui.resultPrimary.onclick = won ? keepPlaying : startNewGame;
-  ui.resultSecondary.textContent = won ? 'New game' : 'Undo last move';
-  ui.resultSecondary.onclick = won ? startNewGame : undo;
-  ui.resultSecondary.hidden = !won && history.length === 0;
-  ui.result.hidden = false;
-  ui.resultPrimary.focus({ preventScroll: true });
-
-  if (won) {
-    playWin();
-    celebrate();
-  } else {
-    playOver();
-  }
+function showPlacement(rows?: LeaderRow[]): void {
+  const { rank, best: top, name } = ranked!.placement!;
+  const improved = top <= ranked!.state.score;
+  showResult({
+    title: improved ? `You’re number ${format(rank)}` : 'Score saved',
+    text: improved
+      ? `${format(top)} points saved for ${name}.`
+      : `${name}’s best is still ${format(top)}, at number ${format(rank)}.`,
+    primary: ['See leaderboard', () => openLeaders(rows)],
+    secondary: ['New game', () => void newRankedGame()],
+  });
 }
 
-function floatPoints(points: number): void {
-  if (reducedMotion.matches) return;
-  document.querySelector('.points')?.remove(); // in fast play, only show the latest
-  const label = document.createElement('span');
-  label.className = 'points';
-  label.textContent = `+${format(points)}`;
-  label.setAttribute('aria-hidden', 'true');
-  ui.score.parentElement!.append(label);
-  label.animate(
-    [
-      { opacity: 0, translate: '0 10px' },
-      { opacity: 1, translate: '0 0', offset: 0.25 },
-      { opacity: 0, translate: '0 -14px' },
-    ],
-    { duration: 700, easing: 'ease-out', fill: 'both' },
-  ).onfinish = () => label.remove();
-}
-
-/** One burst of little tiles for reaching 2048. */
-function celebrate(): void {
-  if (reducedMotion.matches) return;
-  const colors = ['#fdebcf', '#f7bd56', '#f19c3b', '#ea7c31', '#c23a3c', '#7b862f'];
-  const count = 36;
-  for (let i = 0; i < count; i++) {
-    const piece = document.createElement('i');
-    piece.className = 'piece';
-    piece.style.background = colors[i % colors.length]!;
-    ui.result.append(piece);
-    const angle = (i / count) * Math.PI * 2;
-    const reach = 130 + Math.random() * 190;
-    const x = Math.cos(angle) * reach;
-    const y = Math.sin(angle) * reach;
-    const spin = Math.random() * 500 - 250;
-    piece.animate(
-      [
-        { transform: 'translate(0, 0) scale(0)', opacity: 1 },
-        { transform: `translate(${x}px, ${y}px) rotate(${spin}deg) scale(1)`, opacity: 1, offset: 0.55 },
-        { transform: `translate(${x * 1.1}px, ${y + 150}px) rotate(${spin * 1.6}deg) scale(.7)`, opacity: 0 },
-      ],
-      { duration: 1300 + Math.random() * 500, easing: 'cubic-bezier(.15, .7, .4, 1)', fill: 'both' },
-    ).onfinish = () => piece.remove();
+async function submit(event: SubmitEvent): Promise<void> {
+  event.preventDefault();
+  const game = ranked;
+  if (!game || ui.saveButton.disabled) return;
+  const typed = ui.nickname.value.trim();
+  ui.saveButton.disabled = true;
+  ui.saveButton.textContent = 'Saving…';
+  ui.saveError.textContent = '';
+  try {
+    const { scores, ...placement } = await submitScore(game.token, game.state.moves, typed);
+    game.placement = placement;
+    save('name', placement.name);
+    if (game !== ranked) return;
+    saveRanked(game);
+    if (mode === 'ranked') showPlacement(scores);
+  } catch (error) {
+    if (game === ranked) ui.saveError.textContent = (error as Error).message;
+  } finally {
+    ui.saveButton.disabled = false;
+    ui.saveButton.textContent = 'Save score';
   }
 }
 
@@ -237,8 +369,12 @@ ui.sound.onclick = () => {
   playSlide(); // a quick taste of the sound when it is turned on
   save('sound', on ? 'on' : 'off');
 };
+ui.classic.onclick = () => setMode('classic');
+ui.ranked.onclick = () => setMode('ranked');
+ui.leaders.onclick = () => openLeaders();
 ui.undo.onclick = undo;
-ui.newGame.onclick = startNewGame;
+ui.newGame.onclick = askForNewGame;
+ui.save.onsubmit = (event) => void submit(event);
 addEventListener('pointerup', unlockSound);
 
 /* ---------- Start ---------- */
@@ -246,7 +382,5 @@ addEventListener('pointerup', unlockSound);
 applyTheme(document.documentElement.dataset.theme === 'dark');
 applySound(load('sound') === 'on');
 listen(play, undo);
-board.show(state.tiles, true);
-update();
-if (!saved) saveSoon();
-showStatus(0);
+if (!load('game')) saveClassic(classic);
+showMode();

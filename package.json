@@ -10,12 +10,15 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^5.3.1",
-    "@fontsource/bagel-fat-one": "^5.3.1"
+    "@fontsource/bagel-fat-one": "^5.3.1",
+    "@neondatabase/serverless": "^1.2.2"
   }
 }
