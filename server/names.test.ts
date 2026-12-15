@@ -6,7 +6,7 @@ describe('nicknames', () => {
     'Mo Ali', 'Mohamed', 'محمد', 'فاطمة', 'Musa', 'Peter', 'Anita', 'Ana Laura', 'Isis', 'Johnny', 'Amélie', 'Chen Wei',
     'Lou_77', 'Tariq 2010', 'Scunthorpe', 'Cassandra', 'Hancock', 'Classic', 'Grape', 'Analyst', 'Essex', 'Del Monte',
     'Мария', 'さくら', 'Nick', 'Monique', 'Nikita', 'Zebra', 'Nigeria', 'Niger', 'Kossi', 'Player 148', 'King_99',
-    'Skilled', 'Skiller', 'Therapist', 'Model', 'Osama',
+    'Skilled', 'Skiller', 'Therapist', 'Model', 'Osama', 'Special K', 'Big W', 'K 9', 'W Player',
   ])('allows %s', (name) => {
     expect(checkName(name)).toEqual({ name });
   });
@@ -19,7 +19,7 @@ describe('nicknames', () => {
   );
 
   it.each([
-    'hitler', 'H1tler88', 'n a z i', 'Nazi_99', 'heil hitler', 'KKK', '1488', 'nigger', 'n1gg3r', 'faggot', 'retard',
+    'hitler', 'H1tler88', 'n a z i', 'Nazi_99', 'heil hitler', 'KKK', 'kkkkk', 'k k k', '1488', 'nigger', 'n1gg3r', 'faggot', 'retard',
     'bougnoule', 'sale juif', 'maricón', 'Schwuchtel', 'هتلر',
   ])('refuses hate in %s', (name) => {
     expect(isClean(name)).toBe(false);

@@ -33,7 +33,7 @@ There are no accounts, so the server does the checking:
 
 - **Scores are never trusted.** The server deals each ranked game with a signed ticket. At the end the browser sends its moves, and the server replays them to work out the score itself.
 - **Impossible speed is refused,** and key presses made by scripts in the page are ignored.
-- **Nicknames have an owner.** The first browser to save a name keeps it. After three months without playing, the name and its scores are deleted and the name is free again.
+- **One browser, one player.** The first browser to save a name owns it. Players can change their name once a week and keep their scores, and a one-time recovery code brings both to another device. After three months without playing, the name and its scores are deleted.
 - **Requests are limited** per network, and nicknames are filtered for hate, violence and scams.
 
 ## Built with
@@ -67,8 +67,9 @@ To put your own copy online, import the repository on Vercel and connect a Neon 
 | `src/board.ts` | Drawing and animating the tiles |
 | `src/main.ts` | Modes, saving and the screens |
 | `server/leaderboard.ts` | Dealing ranked games and checking scores |
+| `server/players.ts` | Names, name changes and recovery codes |
 | `server/words.ts` | Words that are not allowed in nicknames |
-| `api/` | The two addresses the browser talks to |
+| `api/` | The addresses the browser talks to |
 
 ## Credits
 

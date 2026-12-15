@@ -1,6 +1,6 @@
 import { inject } from '@vercel/analytics';
 import { injectSpeedInsights } from '@vercel/speed-insights';
-import { startRanked, submitScore, type Boards } from './api';
+import { ApiError, startRanked, submitScore, type Boards } from './api';
 import { Board } from './board';
 import { celebrate, floatPoints } from './effects';
 import { move, newGame, statusOf, type Direction, type GameState } from './engine';
@@ -304,27 +304,38 @@ function showWin(): void {
   celebrate(ui.result);
 }
 
-function showOver(): void {
+function scoreLine(): string {
   const { score } = currentState()!;
   const points = `${format(score)} points`;
-  const text = score === best[mode] ? `${points}, your best yet.` : `You scored ${points}.`;
+  return score === best[mode] ? `${points}, your best yet.` : `You scored ${points}.`;
+}
 
+function showOver(): void {
   if (mode === 'classic') {
     showResult({
       title: 'No moves left',
-      text,
+      text: scoreLine(),
       primary: ['New game', newClassicGame],
       secondary: classic.history.length ? ['Undo last move', undo] : undefined,
     });
   } else if (ranked!.placement) {
     return showPlacement(); // already saved and already heard
   } else {
-    const name = load('name');
-    ui.nickname.value ||= name ?? '';
-    ui.saveNote.hidden = name !== null; // only worth explaining once
-    showResult({ title: 'No moves left', text, form: true, secondary: ['New game', () => void newRankedGame()] });
+    showSaveForm();
   }
   playOver();
+}
+
+function showSaveForm(): void {
+  const name = load('name');
+  ui.nickname.value ||= name ?? '';
+  ui.saveNote.hidden = name !== null; // only worth explaining once
+  showResult({
+    title: 'No moves left',
+    text: scoreLine(),
+    form: true,
+    secondary: ['New game', () => void newRankedGame()],
+  });
 }
 
 function showPlacement(boards?: Boards): void {
@@ -344,21 +355,21 @@ function showPlacement(boards?: Boards): void {
   });
 }
 
-async function submit(event: SubmitEvent): Promise<void> {
-  event.preventDefault();
+async function submit(name: string, rename = false): Promise<void> {
   const game = ranked;
   if (!game || ui.saveButton.disabled) return;
-  const typed = ui.nickname.value.trim();
   ui.saveButton.disabled = true;
   ui.saveButton.textContent = 'Saving…';
   ui.saveError.textContent = '';
+  if (ui.save.hidden) showResult({ title: 'Saving…' }); // coming from the question about the name
   try {
     const { placement, boards } = await submitScore({
       token: game.token,
       moves: game.state.moves,
       gaps: game.gaps,
-      name: typed,
+      name,
       player: playerKey(),
+      rename,
     });
     game.placement = placement;
     save('name', placement.name);
@@ -366,11 +377,24 @@ async function submit(event: SubmitEvent): Promise<void> {
     saveRanked(game);
     if (mode === 'ranked') showPlacement(boards);
   } catch (error) {
-    if (game === ranked) ui.saveError.textContent = (error as Error).message;
+    if (game !== ranked || mode !== 'ranked') return;
+    if (error instanceof ApiError && error.from) return askToRename(error.from, name);
+    if (ui.save.hidden) showSaveForm();
+    ui.saveError.textContent = (error as Error).message;
   } finally {
     ui.saveButton.disabled = false;
     ui.saveButton.textContent = 'Save score';
   }
+}
+
+/** One browser is one player, so a different name means a new name for the same player. */
+function askToRename(from: string, to: string): void {
+  showResult({
+    title: 'Change your name?',
+    text: `${from} becomes ${to}, and your scores come with you. You can change it once a week.`,
+    primary: [`Stay ${from}`, () => void submit(from)],
+    secondary: ['Change name', () => void submit(to, true)],
+  });
 }
 
 /* ---------- Settings ---------- */
@@ -404,7 +428,13 @@ ui.ranked.onclick = () => setMode('ranked');
 ui.leaders.onclick = () => openLeaders();
 ui.undo.onclick = undo;
 ui.newGame.onclick = askForNewGame;
-ui.save.onsubmit = (event) => void submit(event);
+ui.save.onsubmit = (event) => {
+  event.preventDefault();
+  void submit(ui.nickname.value.trim());
+};
+addEventListener('name-changed', () => {
+  ui.nickname.value = load('name') ?? '';
+});
 addEventListener('pointerup', unlockSound);
 
 /* ---------- Start ---------- */

@@ -137,6 +137,67 @@
         <button class="button" type="button">Try again</button>
       </div>
       <ol class="leaders-list" id="leaders-list"></ol>
+      <div class="leaders-foot">
+        <p id="leaders-me"></p>
+        <button class="button quiet" id="open-profile" type="button">Your name</button>
+      </div>
+    </dialog>
+
+    <dialog class="leaders profile" id="profile" aria-labelledby="profile-title">
+      <div class="leaders-head">
+        <h2 id="profile-title">Your name</h2>
+        <button class="icon-button" id="close-profile" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
+        </button>
+      </div>
+      <div class="profile-body">
+        <p id="profile-intro"></p>
+        <p class="profile-status" id="profile-status" role="status"></p>
+
+        <form id="profile-name">
+          <label for="profile-name-input">New name</label>
+          <div class="save-fields">
+            <input
+              id="profile-name-input"
+              type="text"
+              minlength="2"
+              maxlength="16"
+              required
+              autocomplete="nickname"
+              spellcheck="false"
+              aria-describedby="profile-name-note"
+            />
+            <button class="button" type="submit">Change</button>
+          </div>
+          <p id="profile-name-note">Your scores come with you. You can change it once a week.</p>
+        </form>
+
+        <section id="profile-code" aria-labelledby="profile-code-title">
+          <h3 id="profile-code-title">Keep your name safe</h3>
+          <p>A recovery code brings your name and scores to another phone or computer, or back if you clear this browser. It works once, and a new code replaces the old one.</p>
+          <p class="code" id="profile-code-text" hidden></p>
+          <button class="button quiet" id="profile-code-new" type="button">Make a code</button>
+        </section>
+
+        <form id="profile-join">
+          <label for="profile-join-input">Have a code from another device?</label>
+          <div class="save-fields">
+            <input
+              id="profile-join-input"
+              type="text"
+              required
+              maxlength="20"
+              placeholder="XXXX-XXXX-XXXX"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              aria-describedby="profile-join-note"
+            />
+            <button class="button" type="submit">Use code</button>
+          </div>
+          <p id="profile-join-note"></p>
+        </form>
+      </div>
     </dialog>
   </body>
 </html>

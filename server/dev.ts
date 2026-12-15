@@ -27,6 +27,7 @@ export function localApi(): Plugin {
         const post = new Request('http://local/', { method: 'POST', body: Buffer.concat(chunks) });
         if (route === 'POST /api/start') return board.start(post);
         if (route === 'POST /api/scores') return board.save(post);
+        if (route === 'POST /api/player') return board.profile(post);
         return new Response('Not found', { status: 404 });
       };
 

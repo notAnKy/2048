@@ -53,10 +53,16 @@ async function finishedGame() {
   return { game, token, moves: game.moves, gaps: human(game.moves) };
 }
 
-async function playAndSave(name: string, player: string) {
+async function playAndSave(name: string, player: string, rename?: boolean) {
   const { game, token, moves, gaps } = await finishedGame();
-  return { game, token, gaps, result: await save({ token, moves, gaps, name, player }) };
+  return { game, token, gaps, result: await save({ token, moves, gaps, name, player, rename }) };
 }
+
+const profile = async (player: string, body: object = {}, ip?: string) => {
+  const response = await board.profile(request({ player, ...body }, ip));
+  return { status: response.status, body: await response.json() };
+};
+const names = async () => (await top()).all.map((row: { name: string }) => row.name).sort();
 
 beforeAll(async () => {
   db = await PGlite.create();
@@ -64,7 +70,7 @@ beforeAll(async () => {
 afterAll(() => db.close());
 
 beforeEach(async () => {
-  await db.exec('drop table if exists scores, players, saves_per_hour');
+  await db.exec('drop table if exists scores, devices, held_names, players, saves_per_hour');
   vi.useFakeTimers({ toFake: ['Date'] });
   board = create();
 });
@@ -158,7 +164,7 @@ describe('names', () => {
     const { result, game } = await playAndSave('Ana', cara);
     expect(result.status).toBe(200);
     expect(result.body.placement.all.best).toBe(game.score); // nothing inherited
-    expect((await playAndSave('Ben', cara)).result.status).toBe(409); // only 80 days: still taken
+    expect((await playAndSave('Ben', browser('d'))).result.status).toBe(409); // only 80 days: still taken
     expect((await top()).all).toHaveLength(2);
   });
 
@@ -177,6 +183,175 @@ describe('names', () => {
     const { rows } = await db.query<{ owner: string }>('select owner from players');
     expect(rows).toHaveLength(1);
     expect(rows[0]!.owner).not.toContain(ANA);
+  });
+});
+
+describe('one name per browser', () => {
+  it('asks before changing a name, then moves the scores along', async () => {
+    const first = await playAndSave('Kiwi', ANA);
+    const { token, moves, gaps, game } = await finishedGame();
+    const body = { token, moves, gaps, name: 'Mo Ali', player: ANA };
+
+    const asked = await save(body);
+    expect(asked.status).toBe(409);
+    expect(asked.body.from).toBe('Kiwi');
+    expect(await names()).toEqual(['Kiwi']); // nothing has changed yet
+
+    const done = await save({ ...body, rename: true });
+    expect(done.status).toBe(200);
+    expect(done.body.placement.all.best).toBe(Math.max(first.game.score, game.score));
+    expect(await names()).toEqual(['Mo Ali']);
+  });
+
+  it('still refuses a name that exists, and says so before asking', async () => {
+    await playAndSave('Ana', ANA);
+    await playAndSave('Ben', BEN);
+    for (const rename of [false, true]) {
+      const { result } = await playAndSave('BEN', ANA, rename);
+      expect(result.status).toBe(409);
+      expect(result.body.error).toMatch(/taken/);
+      expect(result.body.from).toBeUndefined();
+    }
+    expect((await profile(ANA, { action: 'rename', name: 'b-e-n' })).status).toBe(409);
+    expect(await names()).toEqual(['Ana', 'Ben']);
+  });
+
+  it('allows one change a week and locks the old name for that week', async () => {
+    await playAndSave('Ana', ANA);
+    expect((await profile(ANA, { action: 'rename', name: 'Anna B' })).body.name).toBe('Anna B');
+    const again = await profile(ANA, { action: 'rename', name: 'Third' });
+    expect(again.status).toBe(409);
+    expect(again.body.error).toMatch(/again on \d+ \w+\. Until then you are Anna B/);
+
+    const thief = await playAndSave('Ana', BEN);
+    expect(thief.result.status).toBe(409);
+    expect(thief.result.body.error).toMatch(/free again on/);
+
+    await db.exec(`update players set renamed_at = now() - interval '8 days';
+      update held_names set until = now() - interval '1 day'`);
+    expect((await playAndSave('Ana', BEN)).result.status).toBe(200);
+    expect((await profile(ANA, { action: 'rename', name: 'Third' })).status).toBe(200);
+    expect(await names()).toEqual(['Ana', 'Third']);
+  });
+
+  it('lets players restyle the same name freely', async () => {
+    await playAndSave('mo ali', ANA);
+    expect((await playAndSave('Mo_Ali', ANA)).result.status).toBe(200);
+    expect((await profile(ANA, { action: 'rename', name: 'MO ALI' })).status).toBe(200);
+    expect(await names()).toEqual(['MO ALI']);
+  });
+
+  it('filters new names and needs a first score', async () => {
+    expect((await profile(ANA, { action: 'rename', name: 'Ana' })).status).toBe(409);
+    await playAndSave('Ana', ANA);
+    expect((await profile(ANA, { action: 'rename', name: 'hitler' })).status).toBe(400);
+    expect((await profile(ANA)).body).toEqual({ name: 'Ana' });
+    expect((await profile(BEN)).body).toEqual({ name: null });
+    expect((await profile('nonsense')).status).toBe(400);
+  });
+
+  it('never hands old scores to the next owner of a name', async () => {
+    await playAndSave('Ana', ANA);
+    await db.exec('update scores set score = 900000; delete from players');
+    const { result, game } = await playAndSave('Ana', BEN);
+    expect(result.body.placement.all.best).toBe(game.score);
+  });
+
+  it('joins names that one browser collected before this rule', async () => {
+    await db.exec(`
+      create table scores (game_id uuid primary key, name text not null, score integer not null, tile integer not null,
+        moves integer not null, created_at timestamptz not null default now(), name_key text);
+      create table players (name_key text primary key, owner text not null,
+        created_at timestamptz not null default now(), last_seen timestamptz not null default now());
+      create index players_by_owner on players (owner);
+      insert into players (name_key, owner, created_at) values
+        ('dear', 'o1', now() - interval '3 hours'), ('kiwi', 'o2', now() - interval '2 hours'),
+        ('moaliiscute', 'o2', now() - interval '1 hour'), ('anky', 'o3', now());
+      insert into scores values
+        (gen_random_uuid(), 'deaR', 6492, 512, 300, now(), 'dear'),
+        (gen_random_uuid(), 'Kiwi', 2872, 256, 200, now(), 'kiwi'),
+        (gen_random_uuid(), 'mo-ali is cute', 3092, 256, 200, now(), 'moaliiscute'),
+        (gen_random_uuid(), 'anky', 1800, 128, 150, now(), 'anky'),
+        (gen_random_uuid(), 'anky', 2680, 256, 190, now(), 'anky')`);
+    const expected = [
+      { name: 'deaR', score: 6492, tile: 512 },
+      { name: 'mo-ali is cute', score: 3092, tile: 256 },
+      { name: 'anky', score: 2680, tile: 256 },
+    ];
+    expect((await top()).all).toEqual(expected);
+    await Promise.all([create(), create(), create()].map((server) => server.top(request()))); // starting again changes nothing
+    expect((await top()).all).toEqual(expected);
+    const { rows } = await db.query('select * from scores');
+    expect(rows).toHaveLength(5); // every game is still there
+    expect((await playAndSave('Kiwi', BEN)).result.status).toBe(200); // the spare name is free
+  });
+});
+
+describe('recovery codes', () => {
+  const PHONE = browser('e');
+  const newCode = async (player: string) => (await profile(player, { action: 'new-code' })).body.code as string;
+
+  it('let a new device play as the same player', async () => {
+    const pc = await playAndSave('Ana', ANA);
+    const code = await newCode(ANA);
+    expect(code).toMatch(/^[2-9A-Z]{4}-[2-9A-Z]{4}-[2-9A-Z]{4}$/);
+
+    const joined = await profile(PHONE, { action: 'use-code', code: ` ${code.toLowerCase().replaceAll('-', ' ')} ` });
+    expect(joined.body.name).toBe('Ana');
+    const phone = await playAndSave('Ana', PHONE);
+    expect(phone.result.body.placement.all.best).toBe(Math.max(pc.game.score, phone.game.score));
+    expect((await playAndSave('Ana', ANA)).result.status).toBe(200); // the first device still works
+    expect(await names()).toEqual(['Ana']);
+  });
+
+  it('bring the scores of a device that already had a name', async () => {
+    const pc = await playAndSave('Ana', ANA);
+    const phone = await playAndSave('Ana Phone', PHONE);
+    await profile(PHONE, { action: 'use-code', code: await newCode(ANA) });
+    expect(await names()).toEqual(['Ana']);
+    expect((await top()).all[0].score).toBe(Math.max(pc.game.score, phone.game.score));
+    expect((await profile(PHONE)).body.name).toBe('Ana');
+    expect((await playAndSave('Ana Phone', BEN)).result.status).toBe(409); // locked for a week
+  });
+
+  it('work once, and a newer code replaces an older one', async () => {
+    await playAndSave('Ana', ANA);
+    const old = await newCode(ANA);
+    const code = await newCode(ANA);
+    expect((await profile(PHONE, { action: 'use-code', code: old })).status).toBe(404);
+    expect((await profile(PHONE, { action: 'use-code', code })).status).toBe(200);
+    expect((await profile(BEN, { action: 'use-code', code })).status).toBe(404);
+    expect((await profile(BEN, { action: 'use-code', code: '' })).status).toBe(404);
+    const { rows } = await db.query<{ recovery: string | null }>('select recovery from players');
+    expect(rows).toEqual([{ recovery: null }]);
+  });
+
+  it('are stored scrambled, and guessing is limited', async () => {
+    await playAndSave('Ana', ANA);
+    const code = await newCode(ANA);
+    const { rows } = await db.query<{ recovery: string }>('select recovery from players');
+    expect(rows[0]!.recovery).not.toContain(code.replaceAll('-', ''));
+    const tries: number[] = [];
+    for (let i = 0; i < 7; i++) tries.push((await profile(BEN, { action: 'use-code', code: 'AAAA-AAAA-AAAA' })).status);
+    expect(tries).toEqual([404, 404, 404, 404, 404, 429, 429]);
+  });
+
+  it('keep working after a rename, on every device', async () => {
+    await playAndSave('Ana', ANA);
+    await profile(PHONE, { action: 'use-code', code: await newCode(ANA) });
+    expect((await profile(PHONE, { action: 'rename', name: 'Nova' })).status).toBe(200);
+    expect((await profile(ANA)).body.name).toBe('Nova');
+    expect((await profile(PHONE)).body.name).toBe('Nova');
+  });
+
+  it('forget every device with the player after three months', async () => {
+    await playAndSave('Ana', ANA);
+    await profile(PHONE, { action: 'use-code', code: await newCode(ANA) });
+    await db.exec(`update players set last_seen = now() - interval '100 days'`);
+    board = create();
+    expect((await top()).all).toEqual([]);
+    expect((await db.query('select * from devices')).rows).toEqual([]);
+    expect((await profile(PHONE)).body.name).toBeNull();
   });
 });
 
@@ -252,7 +427,8 @@ describe('protection', () => {
       moves integer not null, created_at timestamptz not null default now());
       insert into scores values (gen_random_uuid(), 'Old Ana', 900000, 512, 300)`);
     expect((await top()).all).toEqual([{ name: 'Old Ana', score: 900000, tile: 512 }]);
-    expect((await playAndSave('old ana', ANA)).result.body.placement.all.best).toBe(900000);
+    const { result, game } = await playAndSave('Old Ana', ANA);
+    expect(result.body.placement.all.best).toBe(game.score); // nobody owned it, so nobody inherits it
   });
 
   it('answers politely when the database is down', async () => {

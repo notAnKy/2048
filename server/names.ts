@@ -21,7 +21,9 @@ const english = new RegExpMatcher({
   ...englishRecommendedTransformers,
 });
 
-const squash = (text: string) => text.replace(/(\p{L})\1+/gu, '$1');
+/** "haaallo" becomes "halo". A word of one repeated letter keeps three, so "kkk" is not mistaken for "k". */
+const squash = (text: string) =>
+  /^(\p{L})\1*$/u.test(text) ? text.slice(0, 3) : text.replace(/(\p{L})\1+/gu, '$1');
 
 /** Lower case, no accents or vowel marks, Arabic letter variants made equal. */
 const plain = (text: string) =>

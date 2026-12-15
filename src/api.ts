@@ -6,6 +6,17 @@ export interface LeaderRow {
   tile: number;
 }
 
+/** A refusal from the server, with a message fit to show. */
+export class ApiError extends Error {
+  /** The player's current name, when the server wants to be sure about changing it. */
+  readonly from: string | undefined;
+
+  constructor(message: string, from?: string) {
+    super(message);
+    this.from = from;
+  }
+}
+
 /** Calls the server. Every failure becomes an Error with a message fit to show. */
 async function call<T>(path: string, options?: RequestInit): Promise<T> {
   let response: Response;
@@ -16,7 +27,10 @@ async function call<T>(path: string, options?: RequestInit): Promise<T> {
   }
   const body = await response.json().catch(() => null);
   if (!response.ok || !body) {
-    throw new Error(body?.error ?? 'The leaderboard is not available right now. Try again in a moment.');
+    throw new ApiError(
+      body?.error ?? 'The leaderboard is not available right now. Try again in a moment.',
+      body?.from,
+    );
   }
   return body as T;
 }
@@ -46,7 +60,22 @@ export interface Submission {
   gaps: number[];
   name: string;
   player: string;
+  /** The player has confirmed that this is their new name. */
+  rename?: boolean;
 }
 
 export const submitScore = (game: Submission) =>
   call<{ placement: Placement; boards: Boards }>('/api/scores', post(game));
+
+const profile = <T>(player: string, body: object) => call<T>('/api/player', post({ player, ...body }));
+
+export const whoAmI = async (player: string) => (await profile<{ name: string | null }>(player, {})).name;
+
+export const changeName = (player: string, name: string) =>
+  profile<{ name: string; boards: Boards }>(player, { action: 'rename', name });
+
+/** A one-time code for playing under the same name on another device. */
+export const newCode = async (player: string) => (await profile<{ code: string }>(player, { action: 'new-code' })).code;
+
+export const useCode = (player: string, code: string) =>
+  profile<{ name: string; boards: Boards }>(player, { action: 'use-code', code });

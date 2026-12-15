@@ -1,4 +1,5 @@
 import { fetchBoards, type Boards, type LeaderRow } from './api';
+import { openProfile } from './profile';
 import { load } from './storage';
 
 type Period = keyof Boards;
@@ -53,7 +54,9 @@ function draw(): void {
   note.textContent = period === 'month' ? `Starts fresh on ${nextRace()}.` : '';
   if (!boards) return;
 
-  const me = load('name')?.toLowerCase();
+  const name = load('name');
+  const me = name?.toLowerCase();
+  $('leaders-me').textContent = name ? `You play as ${name}.` : 'Played on another device?';
   const rows = boards[period];
   list.replaceChildren(...rows.map((row, index) => drawRow(row, index, me)));
   if (rows.length) say(null);
@@ -94,6 +97,7 @@ for (const key of ['month', 'all'] as const) {
   };
 }
 retry.onclick = () => void refresh();
+$('open-profile').onclick = () => openProfile((latest) => (latest ? openLeaders(latest) : void refresh()));
 $('close-leaders').onclick = () => dialog.close();
 dialog.onclick = (event) => {
   if (event.target === dialog) dialog.close(); // a click on the backdrop
