@@ -34,7 +34,9 @@ There are no accounts, so the server does the checking:
 - **Scores are never trusted.** The server deals each ranked game with a signed ticket. At the end the browser sends its moves, and the server replays them to work out the score itself.
 - **Impossible speed is refused,** and key presses made by scripts in the page are ignored.
 - **One browser, one player.** The first browser to save a name owns it. Players can change their name once a week and keep their scores, and a one-time recovery code brings both to another device. After three months without playing, the name and its scores are deleted.
-- **Requests are limited** per network, and nicknames are filtered for hate, violence and scams.
+- **Games cannot be passed around.** Only the browser that started a ranked game can save it.
+- **Requests and new names are limited** per network, and nicknames are filtered for hate, violence and scams.
+- **The database stays small.** Only the best game of each player is kept for each month.
 
 ## Built with
 

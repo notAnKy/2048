@@ -41,9 +41,9 @@ const post = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-/** Asks for a new ranked game. Passing the player key tells the server they are still around. */
-export const startRanked = (player?: string) =>
-  call<{ seed: number; token: string }>('/api/start', post({ player }));
+/** Asks for a new ranked game, which only this browser can save. `hello` tells the server the player is still around. */
+export const startRanked = (player: string, hello: boolean) =>
+  call<{ seed: number; token: string }>('/api/start', post({ player, hello }));
 
 /** Best scores of this month and of all time. */
 export interface Boards {

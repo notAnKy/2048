@@ -172,7 +172,7 @@ async function newRankedGame(): Promise<void> {
   showResult({ title: 'Starting…' });
   try {
     const sayHello = load('name') !== null && Date.now() - Number(load('seen')) > DAY_MS;
-    const { seed, token } = await startRanked(sayHello ? playerKey() : undefined);
+    const { seed, token } = await startRanked(playerKey(), sayHello);
     if (sayHello) save('seen', String(Date.now()));
     if (deal !== deals) return;
     ranked = { state: newGame(seed), token, gaps: [], placement: null };

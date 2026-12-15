@@ -1,4 +1,5 @@
 import { PGlite } from '@electric-sql/pglite';
+import { createHmac } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canMove, move, newGame, type Direction } from '../src/engine';
 import { createLeaderboard } from './leaderboard';
@@ -39,22 +40,25 @@ const save = async (body: unknown, ip?: string) => {
   const response = await board.save(request(body, ip));
   return { status: response.status, body: await response.json() };
 };
-const start = async (): Promise<{ seed: number; token: string }> => (await board.start(request())).json();
+const start = async (player = ANA): Promise<{ seed: number; token: string }> =>
+  (await board.start(request({ player }))).json();
+/** A request to start a game, as any browser would send it. */
+const knock = (ip?: string, headers?: Record<string, string>) => board.start(request({ player: ANA }, ip, headers));
 const top = async () => (await board.top(request())).json();
 
 /** Uneven gaps between moves, like a person's. */
 const human = (moves: string) => Array.from(moves, (_, i) => 120 + ((i * 37) % 90));
 
 /** Plays a whole game, taking a believable ten minutes. */
-async function finishedGame() {
-  const { seed, token } = await start();
+async function finishedGame(player = ANA) {
+  const { seed, token } = await start(player);
   const game = finish(seed);
   vi.setSystemTime(Date.now() + 10 * 60_000);
   return { game, token, moves: game.moves, gaps: human(game.moves) };
 }
 
 async function playAndSave(name: string, player: string, rename?: boolean) {
-  const { game, token, moves, gaps } = await finishedGame();
+  const { game, token, moves, gaps } = await finishedGame(player);
   return { game, token, gaps, result: await save({ token, moves, gaps, name, player, rename }) };
 }
 
@@ -70,7 +74,7 @@ beforeAll(async () => {
 afterAll(() => db.close());
 
 beforeEach(async () => {
-  await db.exec('drop table if exists scores, devices, held_names, players, saves_per_hour');
+  await db.exec('drop table if exists scores, devices, held_names, players, saves_per_hour, counters');
   vi.useFakeTimers({ toFake: ['Date'] });
   board = create();
 });
@@ -101,10 +105,40 @@ describe('saving a score', () => {
 
   it('counts a game once, even when it is sent twice', async () => {
     const { game, token, gaps } = await playAndSave('Ana', ANA);
-    const again = await save({ token, moves: game.moves, gaps, name: 'Copycat', player: BEN });
+    const again = await save({ token, moves: game.moves, gaps, name: 'Other', player: ANA });
     expect(again.status).toBe(200);
     expect(again.body.placement.name).toBe('Ana');
     expect((await top()).all).toHaveLength(1);
+  });
+
+  it('lets only the browser that started a game save it', async () => {
+    const { token, moves, gaps } = await finishedGame(ANA);
+    expect((await save({ token, moves, gaps, name: 'Ben', player: BEN })).status).toBe(422);
+    expect((await save({ token, moves, gaps, name: 'Ana', player: ANA })).status).toBe(200);
+  });
+
+  it('still accepts games that were started before that rule', async () => {
+    const { seed } = await start();
+    const { moves, score } = finish(seed);
+    const ticket = `00000000-0000-4000-8000-000000000001~${seed}~${Date.now()}`;
+    const token = `${ticket}~${createHmac('sha256', 'test').update(ticket).digest('base64url')}`;
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    const { status, body } = await save({ token, moves, gaps: human(moves), name: 'Ana', player: ANA });
+    expect(status).toBe(200);
+    expect(body.placement.all.best).toBe(score);
+  });
+
+  it('keeps only the best game of each month', async () => {
+    const played: number[] = [];
+    for (let i = 0; i < 4; i++) played.push((await playAndSave('Ana', ANA)).game.score);
+    await playAndSave('Ben', BEN);
+    const mine = async () =>
+      (await db.query<{ score: number }>("select score from scores where name_key = 'ana' order by score")).rows.map((r) => r.score);
+    expect(await mine()).toEqual([Math.max(...played)]);
+
+    await db.exec(`update scores set created_at = created_at - interval '40 days'`); // an earlier month
+    const { game } = await playAndSave('Ana', ANA);
+    expect(await mine()).toEqual([Math.max(...played), game.score].sort((a, b) => a - b));
   });
 
   it('refuses cheating', async () => {
@@ -148,7 +182,7 @@ describe('names', () => {
 
   it('can be retried with another name after being refused', async () => {
     await playAndSave('Ana', ANA);
-    const { token, moves, gaps } = await finishedGame();
+    const { token, moves, gaps } = await finishedGame(BEN);
     expect((await save({ token, moves, gaps, name: 'Ana', player: BEN })).status).toBe(409);
     expect((await save({ token, moves, gaps, name: 'Ben', player: BEN })).status).toBe(200);
   });
@@ -172,7 +206,7 @@ describe('names', () => {
     await playAndSave('Ana', ANA);
     await db.exec(`update scores set created_at = now() - interval '200 days';
       update players set last_seen = now() - interval '80 days'`);
-    expect((await board.start(request({ player: ANA }))).status).toBe(200);
+    expect((await board.start(request({ player: ANA, hello: true }))).status).toBe(200);
     await db.exec(`update players set last_seen = last_seen - interval '80 days'`);
     board = create(); // starting up also clears away old players
     expect((await top()).all).toHaveLength(1);
@@ -282,7 +316,7 @@ describe('one name per browser', () => {
     await Promise.all([create(), create(), create()].map((server) => server.top(request()))); // starting again changes nothing
     expect((await top()).all).toEqual(expected);
     const { rows } = await db.query('select * from scores');
-    expect(rows).toHaveLength(5); // every game is still there
+    expect(rows).toHaveLength(3); // each player's best game
     expect((await playAndSave('Kiwi', BEN)).result.status).toBe(200); // the spare name is free
   });
 });
@@ -378,26 +412,26 @@ describe('monthly race', () => {
 describe('protection', () => {
   it('limits how fast one address can ask, without blocking others', async () => {
     const statuses: number[] = [];
-    for (let i = 0; i < 31; i++) statuses.push((await board.start(request())).status);
+    for (let i = 0; i < 31; i++) statuses.push((await knock()).status);
     expect(statuses.slice(0, 30).every((status) => status === 200)).toBe(true);
     expect(statuses[30]).toBe(429);
-    expect((await board.start(request({}, '2.2.2.2'))).status).toBe(200);
+    expect((await knock('2.2.2.2')).status).toBe(200);
     vi.setSystemTime(Date.now() + 61_000);
-    expect((await board.start(request())).status).toBe(200);
+    expect((await knock()).status).toBe(200);
   });
 
   it('shuts out an address that keeps hammering', async () => {
-    for (let i = 0; i < 151; i++) await board.start(request());
+    for (let i = 0; i < 151; i++) await knock();
     vi.setSystemTime(Date.now() + 5 * 60_000);
-    expect((await board.start(request())).status).toBe(429);
+    expect((await knock()).status).toBe(429);
     expect((await board.top(request())).status).toBe(429);
-    expect((await board.start(request({}, '2.2.2.2'))).status).toBe(200);
+    expect((await knock('2.2.2.2')).status).toBe(200);
     vi.setSystemTime(Date.now() + 6 * 60_000);
-    expect((await board.start(request())).status).toBe(200);
+    expect((await knock()).status).toBe(200);
   });
 
   it('refuses requests made by other websites', async () => {
-    const from = (site: string) => board.start(request({}, '1.1.1.1', { 'sec-fetch-site': site }));
+    const from = (site: string) => knock('1.1.1.1', { 'sec-fetch-site': site });
     expect((await from('cross-site')).status).toBe(403);
     expect((await from('same-origin')).status).toBe(200);
   });
@@ -407,18 +441,42 @@ describe('protection', () => {
   });
 
   it('limits saved scores per hour across servers, and forgets old addresses', async () => {
-    await playAndSave('Ana', ANA);
-    await db.exec('update saves_per_hour set hits = 60');
-    board = create(); // another copy of the server shares the count
     const { token, moves, gaps } = await finishedGame();
-    await db.query('update saves_per_hour set hour = $1', [Math.floor(Date.now() / 3_600_000)]);
+    await playAndSave('Ana', ANA);
+    await db.exec('update counters set hits = 60');
+    board = create(); // another copy of the server shares the count
     const body = { token, moves, gaps, name: 'Ana', player: ANA };
     expect((await save(body)).status).toBe(429);
-    vi.setSystemTime(Date.now() + 3 * 3_600_000);
+    vi.setSystemTime(Date.now() + 25 * 3_600_000);
     expect((await save(body)).status).toBe(200);
-    const { rows } = await db.query<{ address: string }>('select address from saves_per_hour');
+    const { rows } = await db.query<{ key: string }>('select key from counters');
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.address).not.toContain('1.1.1.1');
+    expect(rows[0]!.key).not.toContain('1.1.1.1');
+  });
+
+  it('limits new names per day, without stopping existing players', async () => {
+    const saveFrom = async (name: string, player: string, ip: string) => {
+      const { token, moves, gaps } = await finishedGame(player);
+      vi.setSystemTime(Date.UTC(2027, 0, 5, 1)); // keep every save on one day
+      const body = { token, moves, gaps, name, player };
+      return { status: (await save(body, ip)).status, sent: body };
+    };
+    vi.setSystemTime(Date.UTC(2027, 0, 5, 0));
+    const key = (i: number) => i.toString(16).padStart(64, '0');
+    for (let i = 0; i < 10; i++) {
+      vi.setSystemTime(Date.UTC(2027, 0, 5, 0));
+      expect((await saveFrom(`Player ${i}x`, key(i), '1.1.1.1')).status).toBe(200);
+    }
+    vi.setSystemTime(Date.UTC(2027, 0, 5, 0));
+    const eleventh = await saveFrom('One More', key(99), '1.1.1.1');
+    expect(eleventh.status).toBe(409);
+    expect((await save(eleventh.sent, '2.2.2.2')).status).toBe(200); // another connection is fine
+    vi.setSystemTime(Date.UTC(2027, 0, 5, 0));
+    expect((await saveFrom('Player 3x', key(3), '1.1.1.1')).status).toBe(200); // and so are known players
+  });
+
+  it('wants to know which browser starts a game', async () => {
+    expect((await board.start(request())).status).toBe(400);
   });
 
   it('upgrades the first version of the table without losing scores', async () => {

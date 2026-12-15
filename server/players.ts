@@ -102,16 +102,32 @@ export interface Player {
   locked_until: Date | string | null;
 }
 
+/**
+ * Keeps one game per player per month: the best one. That is all the boards
+ * ever show. Pass a name, or null to tidy everyone.
+ */
+const KEEP_BEST = `
+  delete from scores using (
+    select game_id, row_number() over (
+      partition by name_key, date_trunc('month', created_at at time zone 'utc')
+      order by score desc, created_at
+    ) as place
+    from scores where $1::text is null or name_key = $1
+  ) ranked
+  where scores.game_id = ranked.game_id and ranked.place > 1`;
+
 export type Outcome = { key: string; problem?: undefined } | { problem: string; from?: string };
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const day = (date: unknown) =>
   new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(date as string));
 
+const TOO_MANY = 'Too many new names from your connection today. Your game is kept, so you can save it tomorrow.';
 const TAKEN = 'That name is taken. Pick another one.';
 
 export function createPlayers(query: Query) {
   const forget = () => query(FORGET);
+  const keepBest = (key: string | null) => query(KEEP_BEST, [key]);
 
   const find = async (secret: string) =>
     ((await query(FIND, [hash(secret)])) as unknown as Player[])[0] ?? null;
@@ -130,9 +146,15 @@ export function createPlayers(query: Query) {
   /**
    * Makes sure this browser's player goes by `name`: starts a new player, keeps
    * the current one, or renames it. Renaming must be allowed explicitly, so a
-   * typing mistake never changes anyone's name.
+   * typing mistake never changes anyone's name. `mayStart` is asked only when
+   * a brand new player is about to be made.
    */
-  async function settle(secret: string, name: string, mayRename: boolean): Promise<Outcome> {
+  async function settle(
+    secret: string,
+    name: string,
+    mayRename: boolean,
+    mayStart: () => Promise<boolean>,
+  ): Promise<Outcome> {
     await forget();
     const key = nameKey(name);
     const me = await find(secret);
@@ -148,6 +170,7 @@ export function createPlayers(query: Query) {
     if (problem) return { problem };
 
     if (!me) {
+      if (!(await mayStart())) return { problem: TOO_MANY };
       await clearLeftovers(key);
       const started = await query(
         'insert into players (name_key, owner) values ($1, $2) on conflict do nothing returning 1',
@@ -230,9 +253,10 @@ export function createPlayers(query: Query) {
         [old.key, key],
       );
     }
+    await keepBest(key);
     await query('update players set recovery = null, last_seen = now() where name_key = $1', [key]);
     return true;
   }
 
-  return { forget, find, settle, markSeen, newCode, useCode };
+  return { forget, keepBest, find, settle, markSeen, newCode, useCode };
 }

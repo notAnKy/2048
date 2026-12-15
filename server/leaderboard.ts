@@ -8,7 +8,7 @@ import { createPlayers, PLAYERS_SCHEMA } from './players.js';
 /**
  * The leaderboard server. It never trusts a score sent by a browser:
  *
- * 1. `start` hands out a random seed inside a signed ticket.
+ * 1. `start` hands out a random seed inside a signed ticket, made for one browser.
  * 2. The browser plays and sends back the ticket and its list of moves.
  * 3. `save` replays those moves and stores the score it worked out itself.
  *
@@ -36,6 +36,10 @@ const READS_PER_MINUTE = 60;
 const PROFILE_PER_MINUTE = 20;
 const CODES_PER_MINUTE = 5;
 const SAVED_PER_HOUR = 60;
+const NEW_NAMES_PER_DAY = 10;
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 
 /** Safe to run any number of times, also by several servers at once. Upgrades older versions of the tables. */
 const SCHEMA = `do $$ begin
@@ -53,11 +57,11 @@ const SCHEMA = `do $$ begin
   create index if not exists scores_by_player on scores (name_key, score desc, created_at);
   create index if not exists scores_by_date on scores (created_at);
   ${PLAYERS_SCHEMA}
-  create table if not exists saves_per_hour (
-    address text not null,
-    hour bigint not null,
+  drop table if exists saves_per_hour;
+  create table if not exists counters (
+    key text primary key,
     hits integer not null,
-    primary key (address, hour)
+    until timestamptz not null
   );
 end $$`;
 
@@ -128,12 +132,20 @@ export function createLeaderboard({ query, secret }: Backend) {
   /** Vercel sets this header itself, so visitors cannot fake it. */
   const addressOf = (request: Request) => request.headers.get('x-real-ip') ?? 'unknown';
 
-  function readTicket(token: string): Ticket | null {
+  /** The player key is part of what is signed, so a game can only be saved by the browser that started it. */
+  const signTicket = (ticket: string, player: string) => sign(`${ticket}~${player}`);
+
+  function readTicket(token: string, player: string): Ticket | null {
     const [id, seed, startedAt, signature, ...rest] = token.split('~');
     if (!id || !seed || !startedAt || !signature || rest.length) return null;
-    const expected = Buffer.from(sign(`${id}~${seed}~${startedAt}`));
+    const ticket = `${id}~${seed}~${startedAt}`;
     const given = Buffer.from(signature);
-    if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+    const matches = (right: string) => {
+      const expected = Buffer.from(right);
+      return expected.length === given.length && timingSafeEqual(expected, given);
+    };
+    // The second form was handed out before tickets belonged to a browser; games started then may still be finished.
+    if (!matches(signTicket(ticket, player)) && !matches(sign(ticket))) return null;
     return { id, seed: Number(seed), startedAt: Number(startedAt) };
   }
 
@@ -144,6 +156,7 @@ export function createLeaderboard({ query, secret }: Backend) {
       await query('update scores set name_key = $2 where game_id = $1', [row.game_id, nameKey(String(row.name))]);
     }
     await players.forget();
+    await players.keepBest(null);
   }
 
   let ready: Promise<void> | null = null;
@@ -174,17 +187,21 @@ export function createLeaderboard({ query, secret }: Backend) {
     return { name, month: month ?? null, all };
   }
 
-  /** Counts saved scores per address. Addresses are stored scrambled and only for an hour or two. */
-  async function withinHourlyLimit(address: string): Promise<boolean> {
-    const hour = Math.floor(Date.now() / 3_600_000);
+  /**
+   * Counts something per address in the database, so all servers share the
+   * count. Addresses are stored scrambled, and only until the period is over.
+   */
+  async function withinQuota(address: string, what: string, max: number, periodMs: number): Promise<boolean> {
+    const now = Date.now();
+    const period = Math.floor(now / periodMs);
     const [row] = await query(
-      `insert into saves_per_hour (address, hour, hits) values ($1, $2, 1)
-       on conflict (address, hour) do update set hits = saves_per_hour.hits + 1
+      `insert into counters (key, hits, until) values ($1, 1, $2::timestamptz)
+       on conflict (key) do update set hits = counters.hits + 1
        returning hits`,
-      [sign(`address ${networkOf(address)}`), hour],
+      [sign(`${what} ${period} ${networkOf(address)}`), new Date((period + 1) * periodMs).toISOString()],
     );
-    if (row?.hits === 1) await query('delete from saves_per_hour where hour < $1', [hour - 1]);
-    return Number(row?.hits) <= SAVED_PER_HOUR;
+    if (row?.hits === 1) await query('delete from counters where until < $1::timestamptz', [new Date(now).toISOString()]);
+    return Number(row?.hits) <= max;
   }
 
   /** Runs a handler and hides database errors from players. */
@@ -201,16 +218,19 @@ export function createLeaderboard({ query, secret }: Backend) {
     async start(request: Request): Promise<Response> {
       if (fromElsewhere(request)) return refuse(403, 'Play on the game’s own site.');
       if (!withinLimit(addressOf(request), 'start', STARTS_PER_MINUTE)) return slowDown();
+      const { player, hello } = (await readBody(request)) ?? {};
+      if (typeof player !== 'string' || !PLAYER_KEY.test(player)) {
+        return refuse(400, 'The game was updated. Refresh the page to play.');
+      }
       // A returning player says hello about once a day. The game starts even if this fails.
-      const { player } = (await readBody(request)) ?? {};
-      if (typeof player === 'string' && PLAYER_KEY.test(player)) {
+      if (hello === true) {
         await prepare()
           .then(() => players.markSeen(player))
           .catch(console.error);
       }
       const seed = randomInt(-(2 ** 31), 2 ** 31);
       const ticket = `${randomUUID()}~${seed}~${Date.now()}`;
-      return json({ seed, token: `${ticket}~${sign(ticket)}` });
+      return json({ seed, token: `${ticket}~${signTicket(ticket, player)}` });
     },
 
     top: (request: Request) =>
@@ -240,7 +260,7 @@ export function createLeaderboard({ query, secret }: Backend) {
         const { name, error } = checkName(typedName);
         if (error !== undefined) return refuse(400, error);
 
-        const ticket = readTicket(token);
+        const ticket = readTicket(token, player);
         if (!ticket || moves.length > MAX_MOVES) return refuse(422, 'This game could not be checked.');
         const oddPace = checkPace(gaps, moves.length, Date.now() - ticket.startedAt);
         if (oddPace) return refuse(422, oddPace);
@@ -251,24 +271,23 @@ export function createLeaderboard({ query, secret }: Backend) {
         await prepare();
 
         // A game counts once. Sending it again, after a lost connection, only repeats the answer.
-        const saved = 'select name, name_key from scores where game_id = $1';
-        let [row] = await query(saved, [ticket.id]);
-        if (!row) {
-          if (!(await withinHourlyLimit(address))) return slowDown();
-          const outcome = await players.settle(player, name, rename === true);
+        const [saved] = await query('select name, name_key from scores where game_id = $1', [ticket.id]);
+        let mine = { name: String(saved?.name), key: String(saved?.name_key) };
+        if (!saved) {
+          if (!(await withinQuota(address, 'saves', SAVED_PER_HOUR, HOUR_MS))) return slowDown();
+          const mayStart = () => withinQuota(address, 'names', NEW_NAMES_PER_DAY, DAY_MS);
+          const outcome = await players.settle(player, name, rename === true, mayStart);
           if (outcome.problem !== undefined) return json({ error: outcome.problem, from: outcome.from }, 409);
           await query(
             `insert into scores (game_id, name, name_key, score, tile, moves) values ($1, $2, $3, $4, $5, $6)
              on conflict (game_id) do nothing`,
             [ticket.id, name, outcome.key, game.score, Math.max(...game.tiles.map((t) => t.value)), moves.length],
           );
-          [row] = await query(saved, [ticket.id]);
+          await players.keepBest(outcome.key);
+          mine = { name, key: outcome.key };
         }
 
-        const [place, lists] = await Promise.all([
-          placement(String(row!.name), String(row!.name_key)),
-          boards(),
-        ]);
+        const [place, lists] = await Promise.all([placement(mine.name, mine.key), boards()]);
         return json({ placement: place, boards: lists });
       }),
 
@@ -286,7 +305,7 @@ export function createLeaderboard({ query, secret }: Backend) {
           const { name, error } = checkName(typedName);
           if (error !== undefined) return refuse(400, error);
           if (!(await players.find(player))) return refuse(409, 'Save a ranked score first to get a name.');
-          const outcome = await players.settle(player, name, true);
+          const outcome = await players.settle(player, name, true, async () => false);
           if (outcome.problem !== undefined) return refuse(409, outcome.problem);
           return json({ name, boards: await boards() });
         }
