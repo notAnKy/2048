@@ -1,0 +1,487 @@
+@import '@fontsource/bagel-fat-one/latin-400.css';
+@import '@fontsource-variable/figtree/wght.css';
+
+/* Colour belongs to the tiles. Everything else stays apricot and cocoa. */
+:root {
+  color-scheme: light;
+  --page: #f7dcbc;
+  --ink: #43241a;
+  --ink-soft: #7c5040;
+  --board: #4b2a20;
+  --cell: #603a2d;
+  --button: #4b2a20;
+  --button-ink: #fff1dc;
+  --button-edge: #2f1812;
+  --quiet: #efc99f;
+  --quiet-edge: #d9ab7c;
+  --veil: rgb(247 220 188 / 0.9);
+
+  --display: 'Bagel Fat One', 'Arial Rounded MT Bold', system-ui, sans-serif;
+  --text: 'Figtree Variable', system-ui, sans-serif;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --page: #37211a;
+  --ink: #fbe6cb;
+  --ink-soft: #d3a98c;
+  --board: #22120d;
+  --cell: #321d16;
+  --button: #f7bd56;
+  --button-ink: #43241a;
+  --button-edge: #c98d2b;
+  --quiet: #52352a;
+  --quiet-edge: #25140e;
+  --veil: rgb(55 33 26 / 0.9);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  background: var(--page);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--page);
+  font: 500 1rem/1.5 var(--text);
+  transition: background-color 0.25s, color 0.25s;
+  /* Swipes play the game instead of scrolling; pinch-zoom still works. */
+  touch-action: pinch-zoom;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+p,
+dl,
+dd {
+  margin: 0;
+}
+
+/* ---------- Layout: stacked on phones, side by side when there is width ---------- */
+
+.game {
+  --size: min(100vw - 2rem, 100dvh - 17rem, 34rem);
+  position: relative;
+  min-height: 100dvh;
+  padding: 1rem;
+  display: grid;
+  align-content: center;
+  justify-content: center;
+  grid-template-columns: max(var(--size), min(100vw - 2rem, 21rem));
+  justify-items: center;
+  gap: 1.75rem;
+}
+
+.panel {
+  width: 100%;
+  display: grid;
+  gap: 1rem;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 0.5rem;
+}
+
+.tools {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.hint {
+  color: var(--ink-soft);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.board-size {
+  position: relative;
+  width: var(--size);
+  container-type: inline-size;
+}
+
+@media (min-width: 52rem), (orientation: landscape) and (max-height: 32rem) {
+  .game {
+    --size: min(100vw - 24rem, 100dvh - 3rem, 40rem);
+    grid-template-columns: 17rem var(--size);
+    align-items: center;
+    gap: 1.75rem clamp(1.5rem, 5vw, 4.5rem);
+  }
+
+  /* Panel above hint on the left, both centred against the board. */
+  .panel {
+    align-self: end;
+    gap: 1.75rem;
+  }
+
+  .board-size {
+    grid-area: 1 / 2 / span 2;
+  }
+
+  .row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1.75rem;
+  }
+
+  .hint {
+    grid-area: 2 / 1;
+    align-self: start;
+    text-align: left;
+    text-wrap: pretty;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 32rem) {
+  .game {
+    --size: min(100vw - 19rem, 100dvh - 1.5rem);
+    grid-template-columns: 15rem var(--size);
+    padding-block: 0.75rem;
+    gap: 1.5rem;
+  }
+
+  .panel {
+    align-self: center;
+    grid-row: span 2;
+  }
+
+  .panel,
+  .row {
+    gap: 1rem;
+  }
+
+  .hint {
+    display: none;
+  }
+}
+
+/* ---------- Panel ---------- */
+
+.title {
+  font: 400 3.25rem/0.9 var(--display);
+  letter-spacing: -0.01em;
+}
+
+.scores {
+  display: flex;
+  gap: 1rem;
+}
+
+.score {
+  position: relative;
+}
+
+.score dt {
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+  line-height: 1.2;
+}
+
+.score dd {
+  font: 400 1.375rem/1.2 var(--display);
+  white-space: nowrap;
+}
+
+.scores.long dd {
+  font-size: 1.125rem;
+}
+
+.points {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  font: 400 1.125rem/1 var(--display);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+@media (min-width: 52rem) and (min-height: 32.01rem) {
+  .title {
+    font-size: 6.5rem;
+  }
+
+  .scores {
+    gap: 2.25rem;
+  }
+
+  .score dd {
+    font-size: 2.25rem;
+  }
+
+  .scores.long dd {
+    font-size: 1.75rem;
+  }
+}
+
+/* ---------- Buttons ---------- */
+
+.button,
+.icon-button {
+  height: 2.75rem;
+  border: 0;
+  color: var(--button-ink);
+  background: var(--button);
+  box-shadow: 0 3px 0 var(--button-edge);
+  font: 650 1rem/1 var(--text);
+  cursor: pointer;
+  transition: translate 0.08s, box-shadow 0.08s, opacity 0.15s, filter 0.15s;
+}
+
+.button {
+  padding: 0 1.125rem;
+  border-radius: 0.875rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 22rem) {
+  .button {
+    padding-inline: 0.75rem;
+  }
+}
+
+.icon-button {
+  width: 2.75rem;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.quiet,
+.icon-button {
+  color: var(--ink);
+  background: var(--quiet);
+  box-shadow: 0 3px 0 var(--quiet-edge);
+}
+
+@media (hover: hover) {
+  .button:hover:not(:disabled),
+  .icon-button:hover {
+    filter: brightness(1.06);
+  }
+}
+
+.button:active:not(:disabled),
+.icon-button:active {
+  translate: 0 3px;
+  box-shadow: 0 0 0 var(--button-edge);
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 4px;
+}
+
+.icon-button svg {
+  width: 1.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-button .fill {
+  fill: currentColor;
+}
+
+.icon-button[aria-pressed='true'] .when-off,
+.icon-button[aria-pressed='false'] .when-on {
+  display: none;
+}
+
+/* ---------- Board ---------- */
+
+.board {
+  --pad: 2.8cqw;
+  --gap: 2.2cqw;
+  position: relative;
+  aspect-ratio: 1;
+  padding: var(--pad);
+  border-radius: 5cqw;
+  background: var(--board);
+  transition: background-color 0.25s;
+}
+
+.cells {
+  height: 100%;
+  display: grid;
+  grid-template: repeat(4, 1fr) / repeat(4, 1fr);
+  gap: var(--gap);
+}
+
+.cells i {
+  border-radius: 3cqw;
+  background: var(--cell);
+  transition: background-color 0.25s;
+}
+
+.tiles {
+  position: absolute;
+  inset: var(--pad);
+}
+
+.tile {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc((100% - 3 * var(--gap)) / 4);
+  aspect-ratio: 1;
+  z-index: 1;
+  will-change: transform;
+  transition: transform var(--slide) cubic-bezier(0.25, 0.7, 0.3, 1);
+}
+
+.tile.absorbed {
+  z-index: 0;
+}
+
+.face {
+  --fill: #fdebcf;
+  --edge: #e6c79c;
+  --digits: #4b2a20;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding-bottom: 1.1cqw;
+  border-radius: 3cqw;
+  color: var(--digits);
+  background: var(--fill);
+  box-shadow: inset 0 -1.1cqw 0 var(--edge);
+  font: 400 11.5cqw/1 var(--display);
+}
+
+.face[data-digits='3'] { font-size: 9.4cqw; }
+.face[data-digits='4'] { font-size: 7.4cqw; }
+.face[data-digits='5'] { font-size: 6cqw; }
+.face[data-digits='6'] { font-size: 5cqw; }
+
+/* Ripening: milk, honey, persimmon, tomato, wine, then olive, pine and gold. */
+.face[data-value='4'] { --fill: #fbd692; --edge: #e2b264; }
+.face[data-value='8'] { --fill: #f7bd56; --edge: #d99a30; }
+.face[data-value='16'] { --fill: #f19c3b; --edge: #cf7a1d; }
+.face[data-value='32'] { --fill: #ea7c31; --edge: #c45d18; }
+.face[data-value='64'] { --fill: #d64f2c; --edge: #ad3818; --digits: #fff4e2; }
+.face[data-value='128'] { --fill: #c23a3c; --edge: #972528; --digits: #fff4e2; }
+.face[data-value='256'] { --fill: #9c2c49; --edge: #761b34; --digits: #fff4e2; }
+.face[data-value='512'] { --fill: #7b862f; --edge: #5c651d; --digits: #fffbe6; }
+.face[data-value='1024'] { --fill: #2f7458; --edge: #1f5540; --digits: #fffbe6; }
+.face[data-value='2048'] { --fill: #ffc02e; --edge: #dd9a0c; }
+.face[data-value='4096'] { --fill: #d64f2c; --edge: #ad3818; --digits: #fff4e2; }
+.face[data-value='8192'] { --fill: #9c2c49; --edge: #761b34; --digits: #fff4e2; }
+.face[data-value='max'] { --fill: #2f7458; --edge: #1f5540; --digits: #fffbe6; }
+
+/* From 2048 up, tiles earn a frame. */
+.face:is([data-value='2048'], [data-value='4096'], [data-value='8192'], [data-value='max']) {
+  box-shadow: inset 0 0 0 0.8cqw #fff4e2, inset 0 -1.9cqw 0 var(--edge);
+}
+
+.face:is([data-value='2048'], [data-value='4096'], [data-value='8192']) { font-size: 6.6cqw; }
+.face[data-value='max'][data-digits='5'] { font-size: 5.3cqw; }
+.face[data-value='max'][data-digits='6'] { font-size: 4.5cqw; }
+
+/* ---------- Win and game over ---------- */
+
+.result {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 0.5rem;
+  padding: 1rem;
+  border-radius: 5cqw;
+  text-align: center;
+  background: var(--veil);
+  animation: veil 0.3s ease-out;
+}
+
+.result h2 {
+  font: 400 clamp(1.75rem, 10cqw, 3.25rem)/1 var(--display);
+}
+
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.625rem;
+  margin-top: 1rem;
+}
+
+.piece {
+  position: absolute;
+  top: calc(50% - 0.5rem);
+  left: calc(50% - 0.5rem);
+  width: 1rem;
+  height: 1rem;
+  border-radius: 0.25rem;
+  pointer-events: none;
+}
+
+@keyframes veil {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------- Helpers ---------- */
+
+.for-touch {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .for-keys {
+    display: none;
+  }
+
+  .for-touch {
+    display: inline;
+  }
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

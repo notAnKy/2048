@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>2048</title>
+    <meta name="description" content="Slide the tiles, join matching numbers and make 2048. Free, no sign-up." />
+    <meta name="theme-color" content="#f7dcbc" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      // Set the theme before first paint so the page never flashes.
+      (function () {
+        var theme;
+        try { theme = localStorage.getItem('2048:theme'); } catch (e) {}
+        if (theme !== 'light' && theme !== 'dark') {
+          theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <main class="game">
+      <section class="panel" aria-label="Game controls">
+        <div class="row">
+          <h1 class="title">2048</h1>
+
+          <dl class="scores" id="scores">
+            <div class="score">
+              <dt>Score</dt>
+              <dd id="score">0</dd>
+            </div>
+            <div class="score">
+              <dt>Best</dt>
+              <dd id="best">0</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="row">
+          <div class="actions">
+            <button class="button quiet" id="undo" type="button">Undo</button>
+            <button class="button" id="new-game" type="button">New game</button>
+          </div>
+
+          <div class="tools">
+            <button class="icon-button" id="sound" type="button" aria-label="Sound" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="fill" d="M4 9.5v5h3.2L12 18.5v-13L7.2 9.5z" />
+                <path class="when-on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" />
+                <path class="when-off" d="m16 9.5 5 5m0-5-5 5" />
+              </svg>
+            </button>
+            <button class="icon-button" id="theme" type="button" aria-label="Dark mode" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <g class="when-on">
+                  <circle class="fill" cx="12" cy="12" r="4" />
+                  <path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" />
+                </g>
+                <path class="when-off fill" d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div class="board-size">
+        <div class="board" id="board" role="group" aria-label="Board">
+          <div class="cells" aria-hidden="true"></div>
+          <div class="tiles" id="tiles"></div>
+        </div>
+        <div
+          class="result"
+          id="result"
+          role="dialog"
+          aria-labelledby="result-title"
+          aria-describedby="result-text"
+          hidden
+        >
+          <h2 id="result-title"></h2>
+          <p id="result-text"></p>
+          <div class="result-actions">
+            <button class="button" id="result-primary" type="button"></button>
+            <button class="button quiet" id="result-secondary" type="button"></button>
+          </div>
+        </div>
+      </div>
+
+      <p class="hint">
+        <span class="for-keys">Use the arrow keys or WASD to slide every tile. Press Z to undo.</span>
+        <span class="for-touch">Swipe anywhere to slide every tile.</span>
+        Matching tiles join.
+      </p>
+
+      <p class="visually-hidden" id="announcer" aria-live="polite"></p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,66 @@
+import type { Direction } from './engine';
+
+// Physical key positions, so WASD works on AZERTY and other layouts too.
+const KEYS: Record<string, Direction> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  KeyW: 'up',
+  KeyS: 'down',
+  KeyA: 'left',
+  KeyD: 'right',
+};
+
+const SWIPE_PX = 22;
+
+export function listen(onMove: (direction: Direction) => void, onUndo: () => void): void {
+  addEventListener('keydown', (event) => {
+    if (event.altKey || event.shiftKey) return;
+    const direction = KEYS[event.code];
+    if (direction && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault(); // keep arrow keys from scrolling the page
+      if (!event.repeat) onMove(direction);
+    } else if (event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      onUndo();
+    }
+  });
+
+  let start: { id: number; x: number; y: number } | null = null;
+  let swiped = false;
+
+  addEventListener('pointerdown', (event) => {
+    swiped = false;
+    // A second finger means pinch-zoom, not a swipe.
+    start = event.isPrimary ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+  });
+
+  // Reacts as soon as the finger has clearly moved, without waiting for it to lift.
+  addEventListener('pointermove', (event) => {
+    if (!start || event.pointerId !== start.id) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_PX) return;
+    start = null;
+    swiped = true;
+    if (Math.abs(dx) > Math.abs(dy)) onMove(dx > 0 ? 'right' : 'left');
+    else onMove(dy > 0 ? 'down' : 'up');
+  });
+
+  const end = () => {
+    start = null;
+  };
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
+
+  // A swipe that starts and ends on the same button must not also press it.
+  addEventListener(
+    'click',
+    (event) => {
+      if (swiped && event.detail > 0) event.stopPropagation();
+      swiped = false;
+    },
+    { capture: true },
+  );
+}
