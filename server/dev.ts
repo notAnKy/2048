@@ -21,13 +21,12 @@ export function localApi(): Plugin {
 
       const answer = async (path: string, request: IncomingMessage): Promise<Response> => {
         const route = `${request.method} ${path}`;
-        if (route === 'POST /api/start') return board.start(new Request('http://local/'));
         if (route === 'GET /api/scores') return board.top(new Request('http://local/'));
-        if (route === 'POST /api/scores') {
-          const chunks: Buffer[] = [];
-          for await (const chunk of request) chunks.push(chunk as Buffer);
-          return board.save(new Request('http://local/', { method: 'POST', body: Buffer.concat(chunks) }));
-        }
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(chunk as Buffer);
+        const post = new Request('http://local/', { method: 'POST', body: Buffer.concat(chunks) });
+        if (route === 'POST /api/start') return board.start(post);
+        if (route === 'POST /api/scores') return board.save(post);
         return new Response('Not found', { status: 404 });
       };
 

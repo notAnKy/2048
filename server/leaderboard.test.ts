@@ -28,10 +28,10 @@ const create = () =>
     secret: 'test',
   });
 
-const request = (body?: unknown, ip = '1.1.1.1') =>
+const request = (body?: unknown, ip = '1.1.1.1', headers: Record<string, string> = {}) =>
   new Request('http://test/', {
     method: 'POST',
-    headers: { 'x-real-ip': ip },
+    headers: { 'x-real-ip': ip, ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body ?? {}),
   });
 
@@ -42,17 +42,20 @@ const save = async (body: unknown, ip?: string) => {
 const start = async (): Promise<{ seed: number; token: string }> => (await board.start(request())).json();
 const top = async () => (await board.top(request())).json();
 
+/** Uneven gaps between moves, like a person's. */
+const human = (moves: string) => Array.from(moves, (_, i) => 120 + ((i * 37) % 90));
+
 /** Plays a whole game, taking a believable ten minutes. */
 async function finishedGame() {
   const { seed, token } = await start();
   const game = finish(seed);
   vi.setSystemTime(Date.now() + 10 * 60_000);
-  return { game, token, moves: game.moves };
+  return { game, token, moves: game.moves, gaps: human(game.moves) };
 }
 
 async function playAndSave(name: string, player: string) {
-  const { game, token, moves } = await finishedGame();
-  return { game, token, result: await save({ token, moves, name, player }) };
+  const { game, token, moves, gaps } = await finishedGame();
+  return { game, token, gaps, result: await save({ token, moves, gaps, name, player }) };
 }
 
 beforeAll(async () => {
@@ -71,8 +74,8 @@ afterEach(() => {
 
 describe('saving a score', () => {
   it('stores the score it replays, not one it is told', async () => {
-    const { game, token, moves } = await finishedGame();
-    const { status, body } = await save({ token, moves, name: ' Mo  Ali ', player: ANA, score: 999999 });
+    const { game, token, moves, gaps } = await finishedGame();
+    const { status, body } = await save({ token, moves, gaps, name: ' Mo  Ali ', player: ANA, score: 999999 });
     expect(status).toBe(200);
     const place = { best: game.score, rank: 1 };
     expect(body.placement).toEqual({ name: 'Mo Ali', month: place, all: place });
@@ -91,8 +94,8 @@ describe('saving a score', () => {
   });
 
   it('counts a game once, even when it is sent twice', async () => {
-    const { game, token } = await playAndSave('Ana', ANA);
-    const again = await save({ token, moves: game.moves, name: 'Copycat', player: BEN });
+    const { game, token, gaps } = await playAndSave('Ana', ANA);
+    const again = await save({ token, moves: game.moves, gaps, name: 'Copycat', player: BEN });
     expect(again.status).toBe(200);
     expect(again.body.placement.name).toBe('Ana');
     expect((await top()).all).toHaveLength(1);
@@ -101,28 +104,28 @@ describe('saving a score', () => {
   it('refuses cheating', async () => {
     const { seed, token } = await start();
     const { moves } = finish(seed);
-    const rest = { name: 'Ana', player: ANA };
+    const rest = { name: 'Ana', player: ANA, gaps: human(moves) };
     expect((await save({ token, moves, ...rest })).status).toBe(422); // finished in no time
     vi.setSystemTime(Date.now() + 10 * 60_000);
 
     const [id, , startedAt, signature] = token.split('~');
     const otherSeed = `${id}~1~${startedAt}~${signature}`;
-    expect((await save({ token: otherSeed, moves: finish(1).moves, ...rest })).status).toBe(422);
+    expect((await save({ token: otherSeed, moves: finish(1).moves, ...rest, gaps: human(finish(1).moves) })).status).toBe(422);
     expect((await save({ token: 'nonsense', moves, ...rest })).status).toBe(422);
-    expect((await save({ token, moves: moves.slice(0, -1), ...rest })).status).toBe(422); // not finished
-    expect((await save({ token, moves: `${moves}l`, ...rest })).status).toBe(422); // impossible move
+    expect((await save({ token, moves: moves.slice(0, -1), ...rest, gaps: rest.gaps.slice(1) })).status).toBe(422); // not finished
+    expect((await save({ token, moves: `${moves}l`, ...rest, gaps: [...rest.gaps, 150] })).status).toBe(422); // impossible move
     expect((await save({ token, moves: 'l'.repeat(50_001), ...rest })).status).toBe(422);
     expect((await top()).all).toEqual([]);
   });
 
   it('refuses bad nicknames and broken requests', async () => {
-    const { token, moves } = await finishedGame();
+    const { token, moves, gaps } = await finishedGame();
     for (const name of ['', 'a', 'x'.repeat(17), '<b>hi</b>', 'admin']) {
-      expect((await save({ token, moves, name, player: ANA })).status, name).toBe(400);
+      expect((await save({ token, moves, gaps, name, player: ANA })).status, name).toBe(400);
     }
     expect((await save('not json')).status).toBe(400);
-    expect((await save({ token, moves, name: 'Ana' })).status).toBe(400); // no player key
-    expect((await save({ token, moves, name: 'محمد', player: ANA })).status).toBe(200);
+    expect((await save({ token, moves, gaps, name: 'Ana' })).status).toBe(400); // no player key
+    expect((await save({ token, moves, gaps, name: 'محمد', player: ANA })).status).toBe(200);
   });
 });
 
@@ -139,9 +142,34 @@ describe('names', () => {
 
   it('can be retried with another name after being refused', async () => {
     await playAndSave('Ana', ANA);
-    const { token, moves } = await finishedGame();
-    expect((await save({ token, moves, name: 'Ana', player: BEN })).status).toBe(409);
-    expect((await save({ token, moves, name: 'Ben', player: BEN })).status).toBe(200);
+    const { token, moves, gaps } = await finishedGame();
+    expect((await save({ token, moves, gaps, name: 'Ana', player: BEN })).status).toBe(409);
+    expect((await save({ token, moves, gaps, name: 'Ben', player: BEN })).status).toBe(200);
+  });
+
+  it('are freed after three months away, scores included', async () => {
+    await playAndSave('Ana', ANA);
+    await playAndSave('Ben', BEN);
+    await db.exec(`update scores set created_at = now() - interval '100 days';
+      update players set last_seen = now() - interval '100 days' where name_key = 'ana';
+      update players set last_seen = now() - interval '80 days' where name_key = 'ben'`);
+
+    const cara = browser('c');
+    const { result, game } = await playAndSave('Ana', cara);
+    expect(result.status).toBe(200);
+    expect(result.body.placement.all.best).toBe(game.score); // nothing inherited
+    expect((await playAndSave('Ben', cara)).result.status).toBe(409); // only 80 days: still taken
+    expect((await top()).all).toHaveLength(2);
+  });
+
+  it('stay alive while their owner plays, even without saving', async () => {
+    await playAndSave('Ana', ANA);
+    await db.exec(`update scores set created_at = now() - interval '200 days';
+      update players set last_seen = now() - interval '80 days'`);
+    expect((await board.start(request({ player: ANA }))).status).toBe(200);
+    await db.exec(`update players set last_seen = last_seen - interval '80 days'`);
+    board = create(); // starting up also clears away old players
+    expect((await top()).all).toHaveLength(1);
   });
 
   it('never store the secret key itself', async () => {
@@ -183,14 +211,33 @@ describe('protection', () => {
     expect((await board.start(request())).status).toBe(200);
   });
 
+  it('shuts out an address that keeps hammering', async () => {
+    for (let i = 0; i < 151; i++) await board.start(request());
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    expect((await board.start(request())).status).toBe(429);
+    expect((await board.top(request())).status).toBe(429);
+    expect((await board.start(request({}, '2.2.2.2'))).status).toBe(200);
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    expect((await board.start(request())).status).toBe(200);
+  });
+
+  it('refuses requests made by other websites', async () => {
+    const from = (site: string) => board.start(request({}, '1.1.1.1', { 'sec-fetch-site': site }));
+    expect((await from('cross-site')).status).toBe(403);
+    expect((await from('same-origin')).status).toBe(200);
+  });
+
+  it('refuses games bigger than any real one', async () => {
+    expect((await save({ token: 'x'.repeat(600_000), moves: 'l', name: 'Ana', player: ANA })).status).toBe(400);
+  });
+
   it('limits saved scores per hour across servers, and forgets old addresses', async () => {
     await playAndSave('Ana', ANA);
     await db.exec('update saves_per_hour set hits = 60');
     board = create(); // another copy of the server shares the count
-    const { token, moves } = await finishedGame();
-    vi.setSystemTime(Date.now() - 10 * 60_000 + moves.length * 41); // stay within the hour
+    const { token, moves, gaps } = await finishedGame();
     await db.query('update saves_per_hour set hour = $1', [Math.floor(Date.now() / 3_600_000)]);
-    const body = { token, moves, name: 'Ana', player: ANA };
+    const body = { token, moves, gaps, name: 'Ana', player: ANA };
     expect((await save(body)).status).toBe(429);
     vi.setSystemTime(Date.now() + 3 * 3_600_000);
     expect((await save(body)).status).toBe(200);

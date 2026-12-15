@@ -21,7 +21,15 @@ async function call<T>(path: string, options?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export const startRanked = () => call<{ seed: number; token: string }>('/api/start', { method: 'POST' });
+const post = (body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+/** Asks for a new ranked game. Passing the player key tells the server they are still around. */
+export const startRanked = (player?: string) =>
+  call<{ seed: number; token: string }>('/api/start', post({ player }));
 
 /** Best scores of this month and of all time. */
 export interface Boards {
@@ -31,9 +39,14 @@ export interface Boards {
 
 export const fetchBoards = () => call<Boards>('/api/scores');
 
-export const submitScore = (game: { token: string; moves: string; name: string; player: string }) =>
-  call<{ placement: Placement; boards: Boards }>('/api/scores', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(game),
-  });
+export interface Submission {
+  token: string;
+  moves: string;
+  /** Milliseconds before each move. */
+  gaps: number[];
+  name: string;
+  player: string;
+}
+
+export const submitScore = (game: Submission) =>
+  call<{ placement: Placement; boards: Boards }>('/api/scores', post(game));

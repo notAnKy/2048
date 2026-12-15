@@ -20,7 +20,8 @@ const busy = (target: EventTarget | null) =>
 
 export function listen(onMove: (direction: Direction) => void, onUndo: () => void): void {
   addEventListener('keydown', (event) => {
-    if (event.altKey || event.shiftKey || busy(event.target)) return;
+    // Untrusted events come from scripts, such as a pasted autoplayer, not from a keyboard.
+    if (!event.isTrusted || event.altKey || event.shiftKey || busy(event.target)) return;
     const direction = KEYS[event.code];
     if (direction && !event.ctrlKey && !event.metaKey) {
       event.preventDefault(); // keep arrow keys from scrolling the page
@@ -37,12 +38,12 @@ export function listen(onMove: (direction: Direction) => void, onUndo: () => voi
   addEventListener('pointerdown', (event) => {
     swiped = false;
     // A second finger means pinch-zoom, not a swipe.
-    start = event.isPrimary && !busy(event.target) ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+    start = event.isTrusted && event.isPrimary && !busy(event.target) ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
   });
 
   // Reacts as soon as the finger has clearly moved, without waiting for it to lift.
   addEventListener('pointermove', (event) => {
-    if (!start || event.pointerId !== start.id) return;
+    if (!start || !event.isTrusted || event.pointerId !== start.id) return;
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_PX) return;

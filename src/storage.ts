@@ -23,6 +23,8 @@ export interface RankedGame {
   state: GameState;
   /** Signed by the server; proves which seed this game was dealt. */
   token: string;
+  /** Milliseconds before each move, so the server can tell people from scripts. */
+  gaps: number[];
   /** Set once the score is on the leaderboard. */
   placement: Placement | null;
 }
@@ -93,13 +95,15 @@ export function playerKey(): string {
 /** Ranked games are rebuilt from their moves, exactly as the server will do. */
 export function loadRanked(): RankedGame | null {
   try {
-    const { seed, moves, keepPlaying, token, placement } = JSON.parse(load('ranked') ?? '{}');
+    const { seed, moves, keepPlaying, token, gaps, placement } = JSON.parse(load('ranked') ?? '{}');
     if (!Number.isInteger(seed) || typeof moves !== 'string' || typeof token !== 'string') return null;
+    if (!Array.isArray(gaps) || gaps.length !== moves.length) return null;
     const state = replay(seed, moves);
     if (!state) return null;
     return {
       state: { ...state, keepPlaying: keepPlaying === true },
       token,
+      gaps,
       placement: placement?.all ? placement : null,
     };
   } catch {
@@ -107,7 +111,7 @@ export function loadRanked(): RankedGame | null {
   }
 }
 
-export function saveRanked({ state, token, placement }: RankedGame): void {
+export function saveRanked({ state, token, gaps, placement }: RankedGame): void {
   const { seed, moves, keepPlaying } = state;
-  save('ranked', JSON.stringify({ seed, moves, keepPlaying, token, placement }));
+  save('ranked', JSON.stringify({ seed, moves, keepPlaying, token, gaps, placement }));
 }

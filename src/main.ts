@@ -1,3 +1,5 @@
+import { inject } from '@vercel/analytics';
+import { injectSpeedInsights } from '@vercel/speed-insights';
 import { startRanked, submitScore, type Boards } from './api';
 import { Board } from './board';
 import { celebrate, floatPoints } from './effects';
@@ -20,6 +22,7 @@ import {
 type Mode = 'classic' | 'ranked';
 
 const UNDO_LIMIT = 20;
+const DAY_MS = 86_400_000;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const ui = {
@@ -112,6 +115,7 @@ function play(direction: Direction): void {
     return;
   }
   if (mode === 'classic') remember(state);
+  else timeMove();
   setState(result.state);
 
   board.play(result);
@@ -124,6 +128,14 @@ function play(direction: Direction): void {
   update();
   saveSoon();
   showStatus(550);
+}
+
+let lastMoveAt = performance.now();
+
+function timeMove(): void {
+  const now = performance.now();
+  ranked?.gaps.push(Math.floor(now - lastMoveAt));
+  lastMoveAt = now;
 }
 
 function undo(): void {
@@ -158,9 +170,12 @@ async function newRankedGame(): Promise<void> {
   }
   showResult({ title: 'Starting…' });
   try {
-    const { seed, token } = await startRanked();
+    const sayHello = load('name') !== null && Date.now() - Number(load('seen')) > DAY_MS;
+    const { seed, token } = await startRanked(sayHello ? playerKey() : undefined);
+    if (sayHello) save('seen', String(Date.now()));
     if (deal !== deals) return;
-    ranked = { state: newGame(seed), token, placement: null };
+    ranked = { state: newGame(seed), token, gaps: [], placement: null };
+    lastMoveAt = performance.now();
     saveRanked(ranked);
     if (mode !== 'ranked') return;
     ui.announcer.textContent = 'New ranked game.';
@@ -340,6 +355,7 @@ async function submit(event: SubmitEvent): Promise<void> {
     const { placement, boards } = await submitScore({
       token: game.token,
       moves: game.state.moves,
+      gaps: game.gaps,
       name: typed,
       player: playerKey(),
     });
@@ -397,3 +413,9 @@ applySound(load('sound') === 'on');
 listen(play, undo);
 if (!load('game')) saveClassic(classic);
 showMode();
+
+// Anonymous visit counts and loading speed, shown in the Vercel dashboard. No cookies.
+if (import.meta.env.PROD) {
+  inject({ mode: 'production' });
+  injectSpeedInsights();
+}

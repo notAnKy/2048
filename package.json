@@ -20,7 +20,8 @@
     "@fontsource-variable/figtree": "^5.3.1",
     "@fontsource/bagel-fat-one": "^5.3.1",
     "@neondatabase/serverless": "^1.2.2",
-    "naughty-words": "^1.2.0",
+    "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.1.1",
     "obscenity": "^0.4.6"
   }
 }

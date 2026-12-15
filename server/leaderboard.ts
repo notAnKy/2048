@@ -1,7 +1,8 @@
 import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { canMove, replay } from '../src/engine.js';
-import { createLimiter } from './limiter.js';
+import { createLimiter, networkOf } from './limiter.js';
 import { checkName, isClean, nameKey } from './names.js';
+import { checkPace } from './pace.js';
 
 /**
  * The leaderboard server. It never trusts a score sent by a browser:
@@ -11,7 +12,8 @@ import { checkName, isClean, nameKey } from './names.js';
  * 3. `save` replays those moves and stores the score it worked out itself.
  *
  * There are no accounts. A name belongs to the first browser that saves a score
- * with it: the browser sends a secret key, and only a hash of it is stored.
+ * with it: the browser sends a secret key, and only a hash of it is stored. A
+ * player who stays away for three months is forgotten, and the name is free.
  */
 
 export type Row = Record<string, unknown>;
@@ -24,9 +26,7 @@ export interface Backend {
 }
 
 const MAX_MOVES = 50_000;
-const MAX_BODY = 100_000;
-/** Faster than any pair of hands can keep up for a whole game. */
-const MIN_MS_PER_MOVE = 40;
+const MAX_BODY = 500_000;
 const PLAYER_KEY = /^[0-9a-f]{64}$/;
 
 // Limits per network address. Generous, because a school or a whole mobile
@@ -55,6 +55,8 @@ const SCHEMA = `do $$ begin
     owner text not null,
     created_at timestamptz not null default now()
   );
+  alter table players add column if not exists last_seen timestamptz not null default now();
+  create index if not exists players_by_owner on players (owner);
   create table if not exists saves_per_hour (
     address text not null,
     hour bigint not null,
@@ -62,6 +64,16 @@ const SCHEMA = `do $$ begin
     primary key (address, hour)
   );
 end $$`;
+
+/** Forgets players who have been away for three months, with their scores. */
+const FORGET = `
+  with gone as (
+    delete from players where last_seen < now() - interval '3 months' returning name_key
+  )
+  delete from scores
+  where name_key in (select name_key from gone)
+    or (created_at < now() - interval '3 months'
+      and not exists (select 1 from players where players.name_key = scores.name_key))`;
 
 /** Each player appears once, with their best score since $1. */
 const TOP = `
@@ -97,7 +109,25 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
 
 const refuse = (status: number, error: string) => json({ error }, status);
+const hashOf = (player: string) => createHash('sha256').update(player).digest('hex');
 const slowDown = () => refuse(429, 'Too many requests. Wait a minute and try again.');
+
+/** Browsers say when a request was made by another website's page. */
+const fromElsewhere = (request: Request) =>
+  !['same-origin', 'none', null].includes(request.headers.get('sec-fetch-site'));
+
+/** Reads a JSON object, or null if it is broken or far bigger than any real game. */
+async function readBody(request: Request): Promise<Row | null> {
+  if (Number(request.headers.get('content-length')) > MAX_BODY) return null;
+  const text = await request.text();
+  if (text.length > MAX_BODY) return null;
+  try {
+    const body: unknown = JSON.parse(text);
+    return typeof body === 'object' ? (body as Row | null) : null;
+  } catch {
+    return null;
+  }
+}
 
 interface Ticket {
   id: string;
@@ -107,7 +137,7 @@ interface Ticket {
 
 export function createLeaderboard({ query, secret }: Backend) {
   const sign = (text: string) => createHmac('sha256', secret).update(text).digest('base64url');
-  const withinLimit = createLimiter(60_000);
+  const withinLimit = createLimiter();
 
   /** Vercel sets this header itself, so visitors cannot fake it. */
   const addressOf = (request: Request) => request.headers.get('x-real-ip') ?? 'unknown';
@@ -127,6 +157,7 @@ export function createLeaderboard({ query, secret }: Backend) {
     for (const row of await query('select game_id, name from scores where name_key is null')) {
       await query('update scores set name_key = $2 where game_id = $1', [row.game_id, nameKey(String(row.name))]);
     }
+    await query(FORGET);
   }
 
   let ready: Promise<void> | null = null;
@@ -159,11 +190,18 @@ export function createLeaderboard({ query, secret }: Backend) {
 
   /** True if this browser owns the name, taking it first if nobody has. */
   async function claim(key: string, player: string): Promise<boolean> {
-    const owner = createHash('sha256').update(player).digest('hex');
+    const owner = hashOf(player);
+    await query(FORGET);
     await query('insert into players (name_key, owner) values ($1, $2) on conflict do nothing', [key, owner]);
     const [row] = await query('select owner from players where name_key = $1', [key]);
-    return row?.owner === owner;
+    if (row?.owner !== owner) return false;
+    await markSeen(player);
+    return true;
   }
+
+  /** Playing keeps all of a browser's names alive. */
+  const markSeen = (player: string) =>
+    query('update players set last_seen = now() where owner = $1', [hashOf(player)]);
 
   /** Counts saved scores per address. Addresses are stored scrambled and only for an hour or two. */
   async function withinHourlyLimit(address: string): Promise<boolean> {
@@ -172,7 +210,7 @@ export function createLeaderboard({ query, secret }: Backend) {
       `insert into saves_per_hour (address, hour, hits) values ($1, $2, 1)
        on conflict (address, hour) do update set hits = saves_per_hour.hits + 1
        returning hits`,
-      [sign(`address ${address}`), hour],
+      [sign(`address ${networkOf(address)}`), hour],
     );
     if (row?.hits === 1) await query('delete from saves_per_hour where hour < $1', [hour - 1]);
     return Number(row?.hits) <= SAVED_PER_HOUR;
@@ -190,7 +228,15 @@ export function createLeaderboard({ query, secret }: Backend) {
 
   return {
     async start(request: Request): Promise<Response> {
-      if (!withinLimit(`start ${addressOf(request)}`, STARTS_PER_MINUTE)) return slowDown();
+      if (fromElsewhere(request)) return refuse(403, 'Play on the game’s own site.');
+      if (!withinLimit(addressOf(request), 'start', STARTS_PER_MINUTE)) return slowDown();
+      // A returning player says hello about once a day. The game starts even if this fails.
+      const { player } = (await readBody(request)) ?? {};
+      if (typeof player === 'string' && PLAYER_KEY.test(player)) {
+        await prepare()
+          .then(() => markSeen(player))
+          .catch(console.error);
+      }
       const seed = randomInt(-(2 ** 31), 2 ** 31);
       const ticket = `${randomUUID()}~${seed}~${Date.now()}`;
       return json({ seed, token: `${ticket}~${sign(ticket)}` });
@@ -198,7 +244,7 @@ export function createLeaderboard({ query, secret }: Backend) {
 
     top: (request: Request) =>
       guard(async () => {
-        if (!withinLimit(`top ${addressOf(request)}`, READS_PER_MINUTE)) return slowDown();
+        if (!withinLimit(addressOf(request), 'top', READS_PER_MINUTE)) return slowDown();
         await prepare();
         // Vercel may reuse this answer for a few seconds, which lets the database sleep.
         return json(await boards(), 200, {
@@ -209,13 +255,10 @@ export function createLeaderboard({ query, secret }: Backend) {
     save: (request: Request) =>
       guard(async () => {
         const address = addressOf(request);
-        if (!withinLimit(`save ${address}`, SAVES_PER_MINUTE)) return slowDown();
-        if (Number(request.headers.get('content-length')) > MAX_BODY) {
-          return refuse(413, 'This game could not be checked.');
-        }
+        if (fromElsewhere(request)) return refuse(403, 'Play on the game’s own site.');
+        if (!withinLimit(address, 'save', SAVES_PER_MINUTE)) return slowDown();
 
-        const body = (await request.json().catch(() => null)) as Row | null;
-        const { token, moves, name: typedName, player } = body ?? {};
+        const { token, moves, gaps, name: typedName, player } = (await readBody(request)) ?? {};
         if (typeof token !== 'string' || typeof moves !== 'string' || typeof typedName !== 'string') {
           return refuse(400, 'Something is missing from this score.');
         }
@@ -228,9 +271,8 @@ export function createLeaderboard({ query, secret }: Backend) {
 
         const ticket = readTicket(token);
         if (!ticket || moves.length > MAX_MOVES) return refuse(422, 'This game could not be checked.');
-        if (Date.now() - ticket.startedAt < moves.length * MIN_MS_PER_MOVE) {
-          return refuse(422, 'This game was played too fast to count.');
-        }
+        const oddPace = checkPace(gaps, moves.length, Date.now() - ticket.startedAt);
+        if (oddPace) return refuse(422, oddPace);
         const game = replay(ticket.seed, moves);
         if (!game) return refuse(422, 'This game could not be checked.');
         if (canMove(game.tiles)) return refuse(422, 'Finish the game before saving your score.');

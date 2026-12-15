@@ -1,0 +1,75 @@
+# 2048
+
+Slide the tiles, join matching numbers and make 2048. A fast, warm take on the classic puzzle, with a monthly leaderboard and no sign-up.
+
+**[Play it here](https://2048-gamma-seven.vercel.app)**
+
+![The game on a desktop, with tiles from 2 up to 1024](docs/game.png)
+
+## Two ways to play
+
+- **Classic:** relax, with up to 20 undos.
+- **Ranked:** no undo. Play until no moves are left, then save your score with a nickname.
+
+## Features
+
+- Smooth sliding tiles that never make a fast player wait
+- Arrow keys, WASD or swipes
+- A leaderboard for this month and one for all time
+- Your game is still there after a refresh
+- Light and dark mode, and soft keyboard-style sounds (off until you turn them on)
+- Works with a keyboard, a screen reader and reduced-motion settings
+- Tiny: about 9 KB of compressed JavaScript
+
+| Leaderboard | Dark mode |
+| --- | --- |
+| ![The monthly leaderboard, showing sample players](docs/leaderboard.png) | ![The game in dark mode](docs/dark.png) |
+
+<img src="docs/phone.png" alt="The game on a phone" width="300">
+
+## Fair play
+
+There are no accounts, so the server does the checking:
+
+- **Scores are never trusted.** The server deals each ranked game with a signed ticket. At the end the browser sends its moves, and the server replays them to work out the score itself.
+- **Speed and rhythm are checked.** Games played faster than a person can, or with the steady beat of a script, are refused.
+- **Nicknames have an owner.** The first browser to save a name keeps it. After three months without playing, the name and its scores are deleted and the name is free again.
+- **Requests are limited** per network, and nicknames are filtered for hate, violence and scams.
+
+## Built with
+
+TypeScript, Vite and plain CSS, with no framework. The leaderboard runs on Vercel Functions with a Neon Postgres database.
+
+## Run it yourself
+
+You need Node.js 22 or newer.
+
+```sh
+npm install
+npm run dev
+```
+
+Local play uses a temporary in-memory database, so you don't need to set anything up and you never touch the real leaderboard.
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Starts the game and a local leaderboard |
+| `npm test` | Runs the tests |
+| `npm run build` | Checks the types and builds the site |
+
+To put your own copy online, import the repository on Vercel and connect a Neon database to it. The tables are created on first use.
+
+## Where things are
+
+| Path | What is there |
+| --- | --- |
+| `src/engine.ts` | The rules of the game, shared by the browser and the server |
+| `src/board.ts` | Drawing and animating the tiles |
+| `src/main.ts` | Modes, saving and the screens |
+| `server/leaderboard.ts` | Dealing ranked games and checking scores |
+| `server/words.ts` | Words that are not allowed in nicknames |
+| `api/` | The two addresses the browser talks to |
+
+## Credits
+
+Inspired by the original [2048](https://github.com/gabrielecirulli/2048) by Gabriele Cirulli. Set in [Bagel Fat One](https://fonts.google.com/specimen/Bagel+Fat+One) and [Figtree](https://fonts.google.com/specimen/Figtree).
