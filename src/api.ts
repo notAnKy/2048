@@ -23,11 +23,17 @@ async function call<T>(path: string, options?: RequestInit): Promise<T> {
 
 export const startRanked = () => call<{ seed: number; token: string }>('/api/start', { method: 'POST' });
 
-export const fetchLeaders = async () => (await call<{ scores: LeaderRow[] }>('/api/scores')).scores;
+/** Best scores of this month and of all time. */
+export interface Boards {
+  month: LeaderRow[];
+  all: LeaderRow[];
+}
 
-export const submitScore = (token: string, moves: string, name: string) =>
-  call<Placement & { scores: LeaderRow[] }>('/api/scores', {
+export const fetchBoards = () => call<Boards>('/api/scores');
+
+export const submitScore = (game: { token: string; moves: string; name: string; player: string }) =>
+  call<{ placement: Placement; boards: Boards }>('/api/scores', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token, moves, name }),
+    body: JSON.stringify(game),
   });

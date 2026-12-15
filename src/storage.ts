@@ -7,11 +7,16 @@ export interface ClassicGame {
   history: GameState[];
 }
 
-export interface Placement {
-  name: string;
-  /** Best score ever saved under this name. */
+interface Place {
+  /** The player's best score in that period. */
   best: number;
   rank: number;
+}
+
+export interface Placement {
+  name: string;
+  month: Place | null;
+  all: Place;
 }
 
 export interface RankedGame {
@@ -72,13 +77,31 @@ export function loadClassic(): ClassicGame | null {
 
 export const saveClassic = (game: ClassicGame) => save('game', JSON.stringify(game));
 
+/**
+ * The secret that proves nicknames saved from this browser are ours. It is made
+ * on first use and only ever sent to our own server.
+ */
+export function playerKey(): string {
+  const known = load('player');
+  if (known && /^[0-9a-f]{64}$/.test(known)) return known;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const key = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  save('player', key);
+  return key;
+}
+
 /** Ranked games are rebuilt from their moves, exactly as the server will do. */
 export function loadRanked(): RankedGame | null {
   try {
     const { seed, moves, keepPlaying, token, placement } = JSON.parse(load('ranked') ?? '{}');
     if (!Number.isInteger(seed) || typeof moves !== 'string' || typeof token !== 'string') return null;
     const state = replay(seed, moves);
-    return state && { state: { ...state, keepPlaying: keepPlaying === true }, token, placement: placement ?? null };
+    if (!state) return null;
+    return {
+      state: { ...state, keepPlaying: keepPlaying === true },
+      token,
+      placement: placement?.all ? placement : null,
+    };
   } catch {
     return null;
   }

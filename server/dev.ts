@@ -21,8 +21,8 @@ export function localApi(): Plugin {
 
       const answer = async (path: string, request: IncomingMessage): Promise<Response> => {
         const route = `${request.method} ${path}`;
-        if (route === 'POST /api/start') return board.start();
-        if (route === 'GET /api/scores') return board.top();
+        if (route === 'POST /api/start') return board.start(new Request('http://local/'));
+        if (route === 'GET /api/scores') return board.top(new Request('http://local/'));
         if (route === 'POST /api/scores') {
           const chunks: Buffer[] = [];
           for await (const chunk of request) chunks.push(chunk as Buffer);

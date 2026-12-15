@@ -7,17 +7,7 @@
     <meta name="description" content="Slide the tiles, join matching numbers and make 2048. Free, no sign-up." />
     <meta name="theme-color" content="#f7dcbc" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <script>
-      // Set the theme before first paint so the page never flashes.
-      (function () {
-        var theme;
-        try { theme = localStorage.getItem('2048:theme'); } catch (e) {}
-        if (theme !== 'light' && theme !== 'dark') {
-          theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-        }
-        document.documentElement.dataset.theme = theme;
-      })();
-    </script>
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/src/style.css" />
     <script type="module" src="/src/main.ts"></script>
   </head>
@@ -102,10 +92,11 @@
                 autocomplete="nickname"
                 autocapitalize="words"
                 spellcheck="false"
-                aria-describedby="save-error"
+                aria-describedby="save-note save-error"
               />
               <button class="button" id="save-button" type="submit">Save score</button>
             </div>
+            <p class="save-note" id="save-note">The first player to use a name keeps it.</p>
             <p class="save-error" id="save-error" role="alert"></p>
           </form>
           <div class="result-actions">
@@ -133,6 +124,13 @@
         <button class="icon-button" id="close-leaders" type="button" aria-label="Close">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
         </button>
+      </div>
+      <div class="leaders-tabs">
+        <div class="modes" role="group" aria-label="Period">
+          <button id="leaders-month" type="button" aria-pressed="true">This month</button>
+          <button id="leaders-all" type="button" aria-pressed="false">All time</button>
+        </div>
+        <p id="leaders-note"></p>
       </div>
       <div class="leaders-message" id="leaders-message">
         <p></p>

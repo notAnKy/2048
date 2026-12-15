@@ -1,13 +1,27 @@
-import { fetchLeaders, type LeaderRow } from './api';
+import { fetchBoards, type Boards, type LeaderRow } from './api';
 import { load } from './storage';
 
-const dialog = document.getElementById('leaders') as HTMLDialogElement;
-const list = document.getElementById('leaders-list')!;
-const message = document.getElementById('leaders-message')!;
+type Period = keyof Boards;
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const dialog = $<HTMLDialogElement>('leaders');
+const list = $('leaders-list');
+const note = $('leaders-note');
+const message = $('leaders-message');
 const retry = message.querySelector('button')!;
+const tabs: Record<Period, HTMLElement> = { month: $('leaders-month'), all: $('leaders-all') };
 const format = new Intl.NumberFormat('en').format;
 
+let period: Period = 'month';
+let boards: Boards | null = null;
 let request = 0;
+
+/** "1 January": when the server starts the next monthly race. */
+function nextRace(): string {
+  const now = new Date();
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(next);
+}
 
 function say(text: string | null, canRetry = false): void {
   message.hidden = text === null;
@@ -15,54 +29,72 @@ function say(text: string | null, canRetry = false): void {
   retry.hidden = !canRetry;
 }
 
-function show(rows: LeaderRow[]): void {
+function drawRow(row: LeaderRow, index: number, me: string | undefined): HTMLElement {
+  const item = document.createElement('li');
+  const part = (className: string, text: string) => {
+    const span = document.createElement('span');
+    span.className = className;
+    span.textContent = text; // nicknames are typed by strangers: never as HTML
+    item.append(span);
+    return span;
+  };
+  part('place', String(index + 1));
+  const chip = part('chip', String(row.tile));
+  chip.dataset.value = row.tile > 8192 ? 'max' : String(row.tile);
+  chip.title = 'Biggest tile';
+  part('name', row.name);
+  part('points-total', format(row.score));
+  if (row.name.toLowerCase() === me) item.className = 'mine';
+  return item;
+}
+
+function draw(): void {
+  for (const key of ['month', 'all'] as const) tabs[key].setAttribute('aria-pressed', String(key === period));
+  note.textContent = period === 'month' ? `Starts fresh on ${nextRace()}.` : '';
+  if (!boards) return;
+
   const me = load('name')?.toLowerCase();
-  list.replaceChildren(
-    ...rows.map((row, index) => {
-      const item = document.createElement('li');
-      const part = (className: string, text: string) => {
-        const span = document.createElement('span');
-        span.className = className;
-        span.textContent = text; // nicknames are typed by strangers: never as HTML
-        item.append(span);
-        return span;
-      };
-      part('place', String(index + 1));
-      const chip = part('chip', String(row.tile));
-      chip.dataset.value = row.tile > 8192 ? 'max' : String(row.tile);
-      chip.title = 'Biggest tile';
-      part('name', row.name);
-      part('points-total', format(row.score));
-      if (row.name.toLowerCase() === me) item.className = 'mine';
-      return item;
-    }),
-  );
-  say(rows.length ? null : 'No scores yet. Finish a ranked game to take first place.');
+  const rows = boards[period];
+  list.replaceChildren(...rows.map((row, index) => drawRow(row, index, me)));
+  if (rows.length) say(null);
+  else if (period === 'month') say('No scores yet this month. Finish a ranked game to take first place.');
+  else say('No scores yet. Finish a ranked game to take first place.');
+  list.querySelector('.mine')?.scrollIntoView({ block: 'center' });
 }
 
 async function refresh(): Promise<void> {
   const current = ++request;
+  boards = null;
   list.replaceChildren();
   say('Loading scores…');
+  draw();
   try {
-    const rows = await fetchLeaders();
-    if (current === request) show(rows);
+    const latest = await fetchBoards();
+    if (current !== request) return;
+    boards = latest;
+    draw();
   } catch (error) {
     if (current === request) say((error as Error).message, true);
   }
 }
 
-/** Opens the leaderboard. Pass rows to show a list the server just sent. */
-export function openLeaders(rows?: LeaderRow[]): void {
+/** Opens the leaderboard. Pass boards to show what the server just sent. */
+export function openLeaders(latest?: Boards): void {
   if (!dialog.open) dialog.showModal();
-  if (!rows) return void refresh();
+  if (!latest) return void refresh();
   request++;
-  show(rows);
-  list.querySelector('.mine')?.scrollIntoView({ block: 'center' });
+  boards = latest;
+  draw();
 }
 
+for (const key of ['month', 'all'] as const) {
+  tabs[key].onclick = () => {
+    period = key;
+    draw();
+  };
+}
 retry.onclick = () => void refresh();
-document.getElementById('close-leaders')!.onclick = () => dialog.close();
+$('close-leaders').onclick = () => dialog.close();
 dialog.onclick = (event) => {
   if (event.target === dialog) dialog.close(); // a click on the backdrop
 };

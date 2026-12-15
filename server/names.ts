@@ -95,12 +95,18 @@ export function isClean(name: string): boolean {
   return !readings.some((reading) => english.hasMatch(reading)) && !hasBlockedWord(readings);
 }
 
+/**
+ * Two names with the same key are the same player: capitals, accents, spaces
+ * and dashes make no difference, so "Mo_Ali" cannot pose as "Mo Ali".
+ */
+export const nameKey = (name: string) => plain(name).replace(/[^\p{L}\p{N}]/gu, '');
+
 type Checked = { name: string; error?: undefined } | { name?: undefined; error: string };
 
 /** Tidies a nickname and says what is wrong with it, if anything. */
 export function checkName(raw: string): Checked {
   const name = raw.normalize('NFKC').replace(/\s+/g, ' ').trim();
-  if (!SHAPE.test(name)) return { error: 'Use 2 to 16 letters or numbers for your nickname.' };
+  if (!SHAPE.test(name) || nameKey(name).length < 2) return { error: 'Use 2 to 16 letters or numbers for your nickname.' };
   if (!isClean(name)) return { error: 'That nickname isn’t allowed. Please pick another one.' };
   return { name };
 }

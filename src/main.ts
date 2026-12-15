@@ -1,4 +1,4 @@
-import { startRanked, submitScore, type LeaderRow } from './api';
+import { startRanked, submitScore, type Boards } from './api';
 import { Board } from './board';
 import { celebrate, floatPoints } from './effects';
 import { move, newGame, statusOf, type Direction, type GameState } from './engine';
@@ -9,6 +9,7 @@ import {
   load,
   loadClassic,
   loadRanked,
+  playerKey,
   save,
   saveClassic,
   saveRanked,
@@ -40,6 +41,7 @@ const ui = {
   save: $<HTMLFormElement>('save'),
   nickname: $<HTMLInputElement>('nickname'),
   saveButton: $<HTMLButtonElement>('save-button'),
+  saveNote: $('save-note'),
   saveError: $('save-error'),
   announcer: $('announcer'),
 };
@@ -301,21 +303,27 @@ function showOver(): void {
   } else if (ranked!.placement) {
     return showPlacement(); // already saved and already heard
   } else {
-    ui.nickname.value ||= load('name') ?? '';
+    const name = load('name');
+    ui.nickname.value ||= name ?? '';
+    ui.saveNote.hidden = name !== null; // only worth explaining once
     showResult({ title: 'No moves left', text, form: true, secondary: ['New game', () => void newRankedGame()] });
   }
   playOver();
 }
 
-function showPlacement(rows?: LeaderRow[]): void {
-  const { rank, best: top, name } = ranked!.placement!;
-  const improved = top <= ranked!.state.score;
+function showPlacement(boards?: Boards): void {
+  const { name, month, all } = ranked!.placement!;
+  const { score } = ranked!.state;
+  const best = month ?? all;
+  const period = month ? 'this month' : 'of all time';
+  const overall = month ? ` Number ${format(all.rank)} of all time.` : '';
+  const improved = best.best <= score;
   showResult({
-    title: improved ? `You’re number ${format(rank)}` : 'Score saved',
+    title: improved ? `Number ${format(best.rank)} ${period}` : 'Score saved',
     text: improved
-      ? `${format(top)} points saved for ${name}.`
-      : `${name}’s best is still ${format(top)}, at number ${format(rank)}.`,
-    primary: ['See leaderboard', () => openLeaders(rows)],
+      ? `${format(score)} points saved for ${name}.${overall}`
+      : `Your best ${period} is still ${format(best.best)}, at number ${format(best.rank)}.`,
+    primary: ['See leaderboard', () => openLeaders(boards)],
     secondary: ['New game', () => void newRankedGame()],
   });
 }
@@ -329,12 +337,17 @@ async function submit(event: SubmitEvent): Promise<void> {
   ui.saveButton.textContent = 'Saving…';
   ui.saveError.textContent = '';
   try {
-    const { scores, ...placement } = await submitScore(game.token, game.state.moves, typed);
+    const { placement, boards } = await submitScore({
+      token: game.token,
+      moves: game.state.moves,
+      name: typed,
+      player: playerKey(),
+    });
     game.placement = placement;
     save('name', placement.name);
     if (game !== ranked) return;
     saveRanked(game);
-    if (mode === 'ranked') showPlacement(scores);
+    if (mode === 'ranked') showPlacement(boards);
   } catch (error) {
     if (game === ranked) ui.saveError.textContent = (error as Error).message;
   } finally {

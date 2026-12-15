@@ -471,6 +471,7 @@ dd {
 
 .result h2 {
   font: 400 clamp(1.75rem, 10cqw, 3.25rem)/1 var(--display);
+  text-wrap: balance;
 }
 
 .result:focus {
@@ -509,6 +510,16 @@ dd {
 
 .save input:focus-visible {
   outline-offset: 2px;
+}
+
+.save-note {
+  margin-top: 0.5rem;
+  font-size: 0.9375rem;
+  line-height: 1.35;
+}
+
+.save-note:has(+ .save-error:not(:empty)) {
+  display: none;
 }
 
 .save-error {
@@ -581,6 +592,18 @@ dd {
 
 .leaders-head h2 {
   font: 400 1.875rem/1 var(--display);
+}
+
+.leaders-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0 1.5rem 1rem;
+}
+
+.leaders-tabs p {
+  color: var(--ink-soft);
 }
 
 .leaders-message {

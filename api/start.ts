@@ -1,3 +1,3 @@
 import { leaderboard } from '../server/live.js';
 
-export const POST = () => leaderboard().start();
+export const POST = (request: Request) => leaderboard().start(request);
