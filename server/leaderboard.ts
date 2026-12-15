@@ -1,5 +1,6 @@
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { canMove, replay } from '../src/engine.js';
+import { checkName, isClean } from './names.js';
 
 /**
  * The leaderboard server. It never trusts a score sent by a browser:
@@ -21,7 +22,6 @@ export interface Backend {
 const MAX_MOVES = 50_000;
 /** Faster than any pair of hands can keep up for a whole game. */
 const MIN_MS_PER_MOVE = 40;
-const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} _.-]{1,15}$/u;
 
 const SCHEMA = [
   `create table if not exists scores (
@@ -68,6 +68,9 @@ export function createLeaderboard({ query, secret }: Backend) {
     return { id, seed: Number(seed), startedAt: Number(startedAt) };
   }
 
+  /** The public list. Names are checked again here, so a word added to the filter later hides old rows. */
+  const topScores = async () => (await query(TOP)).filter((row) => isClean(String(row.name)));
+
   let ready: Promise<void> | null = null;
 
   /** Creates the table the first time it is needed. */
@@ -102,7 +105,7 @@ export function createLeaderboard({ query, secret }: Backend) {
       guard(async () => {
         await prepare();
         // Vercel may reuse this answer for a few seconds, which lets the database sleep.
-        return json({ scores: await query(TOP) }, 200, {
+        return json({ scores: await topScores() }, 200, {
           'Cache-Control': 'public, max-age=0, s-maxage=10, stale-while-revalidate=30',
         });
       }),
@@ -110,15 +113,13 @@ export function createLeaderboard({ query, secret }: Backend) {
     save: (request: Request) =>
       guard(async () => {
         const body = (await request.json().catch(() => null)) as Row | null;
-        const { token, moves, name: rawName } = body ?? {};
-        if (typeof token !== 'string' || typeof moves !== 'string' || typeof rawName !== 'string') {
+        const { token, moves, name: typedName } = body ?? {};
+        if (typeof token !== 'string' || typeof moves !== 'string' || typeof typedName !== 'string') {
           return refuse(400, 'Something is missing from this score.');
         }
 
-        const name = rawName.normalize('NFKC').replace(/\s+/g, ' ').trim();
-        if (!NAME.test(name)) {
-          return refuse(400, 'Use 2 to 16 letters or numbers for your nickname.');
-        }
+        const { name, error } = checkName(typedName);
+        if (error !== undefined) return refuse(400, error);
 
         const ticket = readTicket(token);
         if (!ticket || moves.length > MAX_MOVES) return refuse(422, 'This game could not be checked.');
@@ -148,7 +149,7 @@ export function createLeaderboard({ query, secret }: Backend) {
            from mine`,
           [ticket.id],
         );
-        return json({ ...place, scores: await query(TOP) });
+        return json({ ...place, scores: await topScores() });
       }),
   };
 }
