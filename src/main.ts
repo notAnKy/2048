@@ -4,9 +4,10 @@ import { ApiError, startGame, submitScore, type Boards } from './api';
 import { Board } from './board';
 import { nextChallenge, todayUTC } from './daily';
 import { celebrate, floatPoints } from './effects';
-import { move, newGame, statusOf, type Direction, type GameState } from './engine';
+import { isBlocked, move, newGame, statusOf, type Direction, type GameState } from './engine';
 import { listen } from './input';
 import { showMoveLetters } from './layout';
+import { describeTwist, STAR_GOALS, starLine } from './twists';
 import { openLeaders } from './leaders';
 import { syncName } from './profile';
 import { playMerge, playOver, playSlide, playWin, setSound, unlockSound } from './sound';
@@ -40,6 +41,7 @@ const ui = {
   ranked: $<HTMLButtonElement>('mode-ranked'),
   daily: $<HTMLButtonElement>('mode-daily'),
   dailyDate: $('daily-date'),
+  dailyTwist: $('daily-twist'),
   leaders: $<HTMLButtonElement>('open-leaders'),
   undo: $<HTMLButtonElement>('undo'),
   newGame: $<HTMLButtonElement>('new-game'),
@@ -131,6 +133,7 @@ function play(direction: Direction): void {
   const result = move(state, direction);
   if (!result) {
     board.nudge(direction);
+    if (isBlocked(state, direction)) remindOfTwist();
     return;
   }
   if (mode === 'classic') remember(state);
@@ -138,9 +141,13 @@ function play(direction: Direction): void {
   setState(result.state);
 
   board.play(result);
+  sayTwistEvents(result);
   if (result.merges.length) playMerge(Math.max(...result.merges.map((merge) => merge.value)));
   else playSlide();
-  if (result.gained) floatPoints(ui.score, `+${format(result.gained)}`);
+  const { events } = result;
+  const why = events.rockBroken ? ' Rock broken!' : events.dodged ? ' Dodged!' : result.merges.some((m) => m.golden) ? ' Golden!' : '';
+  if (result.gained) floatPoints(ui.score, `+${format(result.gained)}${why}`);
+  else if (events.bitten) floatPoints(ui.score, 'Chomp!');
   ui.announcer.textContent = result.gained
     ? `Plus ${result.gained}. Score ${result.state.score}.`
     : `Moved ${direction}.`;
@@ -201,7 +208,14 @@ async function newOnlineGame(kind: Online): Promise<void> {
     const known = online[kind];
     // The same daily game, if this browser's clock disagreed about the day.
     if (!(kind === 'daily' && known?.day === dealt.day && known?.token === dealt.token)) {
-      online[kind] = { state: newGame(dealt.seed!), token: dealt.token!, gaps: [], placement: null, day: dealt.day };
+      online[kind] = {
+        state: newGame(dealt.seed!, dealt.twist),
+        token: dealt.token!,
+        gaps: [],
+        placement: null,
+        day: dealt.day,
+        ...(dealt.twist ? { twist: dealt.twist } : {}),
+      };
       lastMoveAt = performance.now();
       saveOnline(kind, online[kind]);
     }
@@ -270,8 +284,10 @@ function showMode(): void {
 /** Draws the current game from scratch. */
 function showGame(): void {
   const state = currentState();
-  if (!state) return;
+  showTwistLine();
+  if (!state) return board.dress({ tiles: [] } as unknown as GameState);
   board.show(state.tiles, true);
+  board.dress(state);
   update();
   showStatus(0);
 }
@@ -326,7 +342,10 @@ function showStatus(delay: number): void {
   const state = currentState();
   if (!state) return;
   const status = statusOf(state);
-  if (status === 'playing') return hideResult();
+  if (status === 'playing') {
+    if (mode === 'daily' && state.twist && !state.moves && !introduced.has(onlineGame()!.token)) return showTwistCard();
+    return hideResult();
+  }
   resultTimer = window.setTimeout(status === 'won' ? showWin : showOver, delay);
 }
 
@@ -342,9 +361,10 @@ function showWin(): void {
 }
 
 function scoreLine(): string {
-  const { score } = currentState()!;
-  const points = `${format(score)} points`;
-  return score === best[mode] ? `${points}, your best yet.` : `You scored ${points}.`;
+  const state = currentState()!;
+  const points = `${format(state.score)} points`;
+  const line = state.score === best[mode] ? `${points}, your best yet.` : `You scored ${points}.`;
+  return mode === 'daily' ? `${line} ${starLine(state)}` : line;
 }
 
 function showOver(): void {
@@ -383,7 +403,7 @@ function showPlacement(boards?: Boards): void {
   if (today) {
     showResult({
       title: `Number ${format(today.rank)} today`,
-      text: `${format(score)} points saved for ${name}. ${nextChallenge()}`,
+      text: `${format(score)} points saved for ${name}. ${starLine(game.state)} ${nextChallenge()}`,
       primary: ['See leaderboard', () => openLeaders(boards, 'today')],
       secondary: ['Play Ranked', () => setMode('ranked')],
     });
@@ -407,6 +427,7 @@ function showPlacement(boards?: Boards): void {
 function showDailyDone(): void {
   const { name, today } = dailyDone!;
   board.show([], true);
+  board.dress({ tiles: [] } as unknown as GameState);
   update();
   showResult({
     title: 'You played today',
@@ -465,6 +486,48 @@ function askToRename(from: string, to: string): void {
     primary: [`Stay ${from}`, () => void submit(from)],
     secondary: ['Change name', () => void submit(to, true)],
   });
+}
+
+/* ---------- Daily twists ---------- */
+
+/** Games whose twist card was already shown on this visit. */
+const introduced = new Set<string>();
+
+/** Before the first move of the day: what is special today, in one sentence. */
+function showTwistCard(): void {
+  const game = onlineGame()!;
+  const info = describeTwist(game.state.twist!);
+  showResult({
+    title: `${info.icon} ${info.title}`,
+    text: `${info.rule} ${STAR_GOALS}`,
+    primary: ['Let’s go', () => {
+      introduced.add(game.token);
+      hideResult();
+      board.pointAtShark();
+    }],
+  });
+}
+
+/** The reminder under the board. */
+function showTwistLine(): void {
+  const twist = mode === 'daily' ? online.daily?.state.twist : undefined;
+  ui.dailyTwist.textContent = twist ? describeTwist(twist).reminder : '';
+}
+
+/** Draws attention to the reminder, for example when the missing arrow is pressed. */
+function remindOfTwist(): void {
+  ui.announcer.textContent = ui.dailyTwist.textContent;
+  ui.dailyTwist.classList.remove('twist-flash');
+  void ui.dailyTwist.offsetWidth; // restart the animation
+  ui.dailyTwist.classList.add('twist-flash');
+  floatPoints(ui.score, ui.dailyTwist.textContent ?? '');
+}
+
+/** Tells screen readers what the twist did. */
+function sayTwistEvents({ events }: ReturnType<typeof move> & object): void {
+  if (events.bitten) ui.announcer.textContent = `The shark ate your ${events.bitten.value}.`;
+  if (events.dodged) ui.announcer.textContent = 'The shark bit an empty square. Plus 50.';
+  if (events.rockBroken) ui.announcer.textContent = 'The rock broke. Plus 100.';
 }
 
 /* ---------- Settings ---------- */

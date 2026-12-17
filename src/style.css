@@ -459,6 +459,92 @@ dd {
 .face[data-value='max'][data-digits='5'] { font-size: 5.3cqw; }
 .face[data-value='max'][data-digits='6'] { font-size: 4.5cqw; }
 
+/* ---------- Daily twists ---------- */
+
+/* A golden tile: a gold rim and a small star, whatever its number. */
+.face.golden {
+  box-shadow: inset 0 0 0 0.9cqw #ffc02e, inset 0 -1.1cqw 0 var(--edge);
+  position: relative;
+}
+
+.face.golden::after {
+  content: '★';
+  position: absolute;
+  top: 0.6cqw;
+  right: 1.2cqw;
+  color: #b97800;
+  font: 400 4.4cqw/1 var(--text);
+}
+
+.rock {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc((100% - 3 * var(--gap)) / 4);
+  aspect-ratio: 1;
+  z-index: 1;
+  border-radius: 3cqw 4cqw 2.6cqw 3.6cqw;
+  background:
+    radial-gradient(circle at 30% 28%, rgb(255 255 255 / 0.22) 0 12%, transparent 13%),
+    radial-gradient(circle at 68% 64%, rgb(0 0 0 / 0.16) 0 14%, transparent 15%),
+    linear-gradient(150deg, #9a8f86, #6d625a);
+  box-shadow: inset 0 -1.1cqw 0 #4f463f;
+}
+
+/* The shark sits in the top corner of its square, so the tile there stays readable. */
+.shark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc((100% - 3 * var(--gap)) / 4);
+  aspect-ratio: 1;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: 3cqw;
+  outline: 0.7cqw dashed rgb(43 120 168 / 0.85);
+  outline-offset: -0.35cqw;
+  transition: transform var(--slide) cubic-bezier(0.25, 0.7, 0.3, 1);
+}
+
+.shark span {
+  position: absolute;
+  top: -1.6cqw;
+  right: -1.6cqw;
+  display: flex;
+  align-items: center;
+  gap: 0.4cqw;
+  padding: 0.5cqw 1.3cqw 0.5cqw 0.9cqw;
+  border-radius: 99px;
+  color: #fff;
+  background: #2b78a8;
+  font: 400 3.6cqw/1 var(--display);
+  box-shadow: 0 0.4cqw 0 #1d5679;
+}
+
+.shark b {
+  font: 400 3.8cqw/1 system-ui, sans-serif;
+}
+
+.shark[data-soon='true'] span {
+  background: #c23a3c;
+  box-shadow: 0 0.4cqw 0 #8d2224;
+}
+
+.shark[data-soon='true'] {
+  outline-color: rgb(194 58 60 / 0.9);
+}
+
+.twist-flash {
+  animation: twist-flash 0.6s ease-out;
+}
+
+@keyframes twist-flash {
+  30% {
+    color: var(--ink);
+    scale: 1.04;
+  }
+}
+
 /* ---------- Win and game over ---------- */
 
 .result {

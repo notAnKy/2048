@@ -1,3 +1,4 @@
+import type { Twist } from './engine';
 import type { Placement } from './storage';
 
 export interface LeaderRow {
@@ -43,6 +44,7 @@ const post = (body: unknown): RequestInit => ({
 
 /** What the server deals: a game, or for the Daily Challenge news that it was already played today. */
 export interface Deal {
+  twist?: Twist;
   seed?: number;
   token?: string;
   day?: string;

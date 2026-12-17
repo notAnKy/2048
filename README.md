@@ -12,6 +12,19 @@ Slide the tiles, join matching numbers and make 2048. A fast, warm take on the c
 - **Ranked:** no undo. Play until no moves are left, then save your score with a nickname.
 - **Daily Challenge:** everyone gets the same game each day, and one try. A new one starts at midnight UTC.
 
+### Daily twists
+
+Each Daily Challenge has one twist, explained on a card before the first move:
+
+| Twist | What happens |
+| --- | --- |
+| 🦈 The Shark | Every few moves it bites the marked square. A bite on an empty square earns +50. |
+| 🪨 The Rock | A stone blocks one square. Join two tiles next to it to break it for +100. |
+| 🚫 No arrow | One direction does nothing all day. |
+| ⭐ Golden tiles | Every few new tiles one is golden, and joining it scores triple. |
+
+The server picks the twist and its details for each day, so nobody knows tomorrow's, and two days in a row never share one. Stars mark the biggest tile: ⭐ 256, ⭐⭐ 512, ⭐⭐⭐ 1024.
+
 ## Features
 
 - Smooth sliding tiles that never make a fast player wait
@@ -66,7 +79,7 @@ To put your own copy online, import the repository on Vercel and connect a Neon 
 
 | Path | What is there |
 | --- | --- |
-| `src/engine.ts` | The rules of the game, shared by the browser and the server |
+| `src/engine.ts` | The rules of the game and the daily twists, shared by the browser and the server |
 | `src/board.ts` | Drawing and animating the tiles |
 | `src/main.ts` | Modes, saving and the screens |
 | `server/leaderboard.ts` | Dealing ranked games and checking scores |

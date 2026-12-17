@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { canMove, replay } from '../src/engine.js';
+import { canMove, replay, type Twist } from '../src/engine.js';
 import {
   DAILY_PLACE,
   DAILY_SCHEMA,
@@ -9,6 +9,7 @@ import {
   gameIdFor,
   GRACE_DAYS,
   KEEP_DAYS,
+  twistFor,
 } from './daily.js';
 import { createLimiter, networkOf } from './limiter.js';
 import { checkName, isClean, nameKey } from './names.js';
@@ -136,6 +137,7 @@ interface Ticket {
   startedAt: number;
   /** Set for a Daily Challenge game. */
   day?: string;
+  twist?: Twist;
 }
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -153,6 +155,7 @@ export function createLeaderboard({ query, secret }: Backend) {
 
   /** Today's game, the same for everyone. Derived from the secret, so it cannot be known in advance. */
   const dailySeed = (day: string) => createHmac('sha256', secret).update(`daily ${day}`).digest().readInt32BE(0);
+  const dailyTwist = (day: string) => twistFor(day, (label) => createHmac('sha256', secret).update(label).digest());
 
   function readTicket(token: string, player: string): Ticket | null {
     if (token.startsWith('daily~')) return readDailyTicket(token, player);
@@ -169,15 +172,22 @@ export function createLeaderboard({ query, secret }: Backend) {
     return { id, seed: Number(seed), startedAt: Number(startedAt) };
   }
 
-  /** Daily tickets name the day instead of a seed: "daily~2026-12-17~<started at>~<signature>". */
+  /**
+   * Daily tickets name the day instead of a seed: "daily~2026-12-17~<started at>~t~<signature>".
+   * The "t" says the game has the day's twist; tickets from before twists existed have none.
+   */
   function readDailyTicket(token: string, player: string): Ticket | null {
-    const [, day, startedAt, signature, ...rest] = token.split('~');
-    if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !startedAt || !signature || rest.length) return null;
-    const expected = Buffer.from(signTicket(`daily~${day}~${startedAt}`, player));
+    const parts = token.split('~');
+    const twisted = parts.length === 5 && parts[3] === 't';
+    const [, day, startedAt] = parts;
+    const signature = parts.at(-1);
+    if (!(twisted || parts.length === 4)) return null;
+    if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !startedAt || !signature) return null;
+    const expected = Buffer.from(signTicket(parts.slice(0, -1).join('~'), player));
     const given = Buffer.from(signature);
     if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
     const id = gameIdFor(hash(`daily ${day} ${player}`));
-    return { id, seed: dailySeed(day), startedAt: Number(startedAt), day };
+    return { id, seed: dailySeed(day), startedAt: Number(startedAt), day, ...(twisted ? { twist: dailyTwist(day) } : {}) };
   }
 
   async function setUp(): Promise<void> {
@@ -314,8 +324,8 @@ export function createLeaderboard({ query, secret }: Backend) {
         day,
         hash(player),
       ]);
-      const ticket = `daily~${day}~${row!.started_at}`;
-      return json({ day, seed: dailySeed(day), token: `${ticket}~${signTicket(ticket, player)}` });
+      const ticket = `daily~${day}~${row!.started_at}~t`;
+      return json({ day, seed: dailySeed(day), twist: dailyTwist(day), token: `${ticket}~${signTicket(ticket, player)}` });
     });
 
   return {
@@ -370,9 +380,9 @@ export function createLeaderboard({ query, secret }: Backend) {
         if (!ticket || moves.length > MAX_MOVES) return refuse(422, 'This game could not be checked.');
         const oddPace = checkPace(gaps, moves.length, Date.now() - ticket.startedAt);
         if (oddPace) return refuse(422, oddPace);
-        const game = replay(ticket.seed, moves);
+        const game = replay(ticket.seed, moves, ticket.twist);
         if (!game) return refuse(422, 'This game could not be checked.');
-        if (canMove(game.tiles)) return refuse(422, 'Finish the game before saving your score.');
+        if (canMove(game)) return refuse(422, 'Finish the game before saving your score.');
 
         await prepare();
         if (ticket.day) return saveDaily(ticket, game, moves.length, name, player, rename === true, address);

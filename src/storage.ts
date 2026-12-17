@@ -1,4 +1,4 @@
-import { replay, SIZE, type GameState } from './engine';
+import { replay, SIZE, type GameState, type Twist } from './engine';
 
 const PREFIX = '2048:';
 
@@ -27,6 +27,8 @@ export interface RankedGame {
   state: GameState;
   /** The day of a Daily Challenge game, as "2026-12-17". */
   day?: string;
+  /** The day's twist, part of the rules the game is replayed with. */
+  twist?: Twist;
   /** Signed by the server; proves which seed this game was dealt. */
   token: string;
   /** Milliseconds before each move, so the server can tell people from scripts. */
@@ -103,10 +105,11 @@ export type Online = 'ranked' | 'daily';
 /** Ranked and Daily games are rebuilt from their moves, exactly as the server will do. */
 export function loadOnline(kind: Online): RankedGame | null {
   try {
-    const { seed, moves, keepPlaying, token, gaps, placement, day } = JSON.parse(load(kind) ?? '{}');
+    const { seed, moves, keepPlaying, token, gaps, placement, day, twist } = JSON.parse(load(kind) ?? '{}');
     if (!Number.isInteger(seed) || typeof moves !== 'string' || typeof token !== 'string') return null;
     if (!Array.isArray(gaps) || gaps.length !== moves.length) return null;
-    const state = replay(seed, moves);
+    const rules = kind === 'daily' && twist && typeof twist.kind === 'string' ? (twist as Twist) : undefined;
+    const state = replay(seed, moves, rules);
     if (!state) return null;
     return {
       state: { ...state, keepPlaying: keepPlaying === true },
@@ -114,13 +117,14 @@ export function loadOnline(kind: Online): RankedGame | null {
       gaps,
       placement: placement?.all || placement?.today ? placement : null,
       ...(kind === 'daily' && typeof day === 'string' ? { day } : {}),
+      ...(rules ? { twist: rules } : {}),
     };
   } catch {
     return null;
   }
 }
 
-export function saveOnline(kind: Online, { state, token, gaps, placement, day }: RankedGame): void {
+export function saveOnline(kind: Online, { state, token, gaps, placement, day, twist }: RankedGame): void {
   const { seed, moves, keepPlaying } = state;
-  save(kind, JSON.stringify({ seed, moves, keepPlaying, token, gaps, placement, day }));
+  save(kind, JSON.stringify({ seed, moves, keepPlaying, token, gaps, placement, day, twist }));
 }

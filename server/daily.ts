@@ -1,7 +1,9 @@
+import type { Cell, Direction, Twist } from '../src/engine.js';
+
 /**
- * The Daily Challenge: every day (UTC) everyone is dealt the same game, and each
- * browser gets one try. Today's game comes from a secret, so nobody can know it
- * before the day starts.
+ * The Daily Challenge: every day (UTC) everyone is dealt the same game with the
+ * same twist, and each browser gets one try. Both come from a secret, so nobody
+ * can know them before the day starts.
  *
  * - `daily_starts` remembers when each browser started today's game, so asking
  *   again gives back the same ticket instead of a second try.
@@ -73,4 +75,39 @@ export function gameIdFor(hash: string): string {
   hex[16] = '8';
   const id = hex.join('');
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20, 32)}`;
+}
+
+/** The kinds of twist, in the order they are dealt out. */
+const KINDS = ['shark', 'rock', 'no-arrow', 'golden'] as const;
+const NOT_CORNERS: Cell[] = [
+  { row: 0, col: 1 }, { row: 0, col: 2 },
+  { row: 1, col: 0 }, { row: 1, col: 1 }, { row: 1, col: 2 }, { row: 1, col: 3 },
+  { row: 2, col: 0 }, { row: 2, col: 1 }, { row: 2, col: 2 }, { row: 2, col: 3 },
+  { row: 3, col: 1 }, { row: 3, col: 2 },
+];
+const ARROWS: Direction[] = ['up', 'down', 'left', 'right'];
+
+/** Twists are counted from this day, so every day can look at the one before it. */
+const FIRST_TWIST_DAY = '2026-12-01';
+
+/**
+ * The day's twist, picked from secret random bytes so it cannot be known in
+ * advance. Two days in a row never get the same kind.
+ */
+export function twistFor(day: string, bytes: (label: string) => Uint8Array): Twist {
+  const pick = (d: string) => KINDS[bytes(`twist ${d}`)[0]! % KINDS.length]!;
+  let kind = pick(day);
+  if (day > FIRST_TWIST_DAY) {
+    // Walk from the first day to this one: each day takes its pick, or the next kind if yesterday had it.
+    kind = pick(FIRST_TWIST_DAY);
+    for (let ms = Date.parse(FIRST_TWIST_DAY) + DAY_MS; ms <= Date.parse(day); ms += DAY_MS) {
+      const picked = pick(dayOf(ms));
+      kind = picked === kind ? KINDS[(KINDS.indexOf(picked) + 1) % KINDS.length]! : picked;
+    }
+  }
+  const n = bytes(`twist details ${day}`)[0]!;
+  if (kind === 'shark') return { kind, every: 8 + (n % 5) };
+  if (kind === 'rock') return { kind, ...NOT_CORNERS[n % NOT_CORNERS.length]! };
+  if (kind === 'no-arrow') return { kind, direction: ARROWS[n % ARROWS.length]! };
+  return { kind, every: 6 + (n % 4) };
 }
