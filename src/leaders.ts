@@ -19,11 +19,20 @@ let period: Period = 'month';
 let boards: Boards | null = null;
 let request = 0;
 
+const inUTC = (options: Intl.DateTimeFormatOptions, date = new Date()) =>
+  new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' }).format(date);
+
 /** "1 January": when the server starts the next monthly race. */
 function nextRace(): string {
   const now = new Date();
-  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(next);
+  return inUTC({ day: 'numeric', month: 'long' }, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)));
+}
+
+/** Says exactly which games a tab shows, so Daily and Ranked are never mixed up. */
+function describe(tab: Period): string {
+  if (tab === 'today') return `Today’s Daily Challenge, ${inUTC({ day: 'numeric', month: 'long' })}. ${nextChallenge()}`;
+  if (tab === 'month') return `Ranked games in ${inUTC({ month: 'long' })}. Starts fresh on ${nextRace()}.`;
+  return 'Ranked games, best ever.';
 }
 
 function say(text: string | null, canRetry = false): void {
@@ -53,8 +62,7 @@ function drawRow(row: LeaderRow, index: number, me: string | undefined): HTMLEle
 
 function draw(): void {
   for (const key of PERIODS) tabs[key].setAttribute('aria-pressed', String(key === period));
-  note.textContent =
-    period === 'today' ? nextChallenge() : period === 'month' ? `Starts fresh on ${nextRace()}.` : '';
+  note.textContent = describe(period);
   if (!boards) return;
 
   const name = load('name');
@@ -64,8 +72,8 @@ function draw(): void {
   list.replaceChildren(...rows.map((row, index) => drawRow(row, index, me)));
   if (rows.length) say(null);
   else if (period === 'today') say('Nobody has played today’s challenge yet. Be the first!');
-  else if (period === 'month') say('No scores yet this month. Finish a ranked game to take first place.');
-  else say('No scores yet. Finish a ranked game to take first place.');
+  else if (period === 'month') say('No Ranked scores yet this month. Finish a Ranked game to take first place.');
+  else say('No Ranked scores yet. Finish a Ranked game to take first place.');
   list.querySelector('.mine')?.scrollIntoView({ block: 'center' });
 }
 
