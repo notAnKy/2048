@@ -559,7 +559,8 @@ ui.sound.onclick = () => {
 ui.classic.onclick = () => setMode('classic');
 ui.ranked.onclick = () => setMode('ranked');
 ui.daily.onclick = () => setMode('daily');
-ui.leaders.onclick = () => openLeaders(undefined, mode === 'daily' ? 'today' : undefined);
+// The leaderboard opens on the tab for the mode being played. Classic has no board, so it shows Ranked.
+ui.leaders.onclick = () => openLeaders(undefined, mode === 'daily' ? 'today' : 'month');
 ui.undo.onclick = undo;
 ui.newGame.onclick = askForNewGame;
 ui.save.onsubmit = (event) => {
