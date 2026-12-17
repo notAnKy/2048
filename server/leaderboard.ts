@@ -1,5 +1,15 @@
-import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { canMove, replay } from '../src/engine.js';
+import {
+  DAILY_PLACE,
+  DAILY_SCHEMA,
+  DAILY_TOP,
+  dayOf,
+  daysBetween,
+  gameIdFor,
+  GRACE_DAYS,
+  KEEP_DAYS,
+} from './daily.js';
 import { createLimiter, networkOf } from './limiter.js';
 import { checkName, isClean, nameKey } from './names.js';
 import { checkPace } from './pace.js';
@@ -9,6 +19,7 @@ import { createPlayers, PLAYERS_SCHEMA } from './players.js';
  * The leaderboard server. It never trusts a score sent by a browser:
  *
  * 1. `start` hands out a random seed inside a signed ticket, made for one browser.
+ *    For the Daily Challenge the seed is the same for everyone that day (daily.ts).
  * 2. The browser plays and sends back the ticket and its list of moves.
  * 3. `save` replays those moves and stores the score it worked out itself.
  *
@@ -57,6 +68,7 @@ const SCHEMA = `do $$ begin
   create index if not exists scores_by_player on scores (name_key, score desc, created_at);
   create index if not exists scores_by_date on scores (created_at);
   ${PLAYERS_SCHEMA}
+  ${DAILY_SCHEMA}
   drop table if exists saves_per_hour;
   create table if not exists counters (
     key text primary key,
@@ -122,7 +134,11 @@ interface Ticket {
   id: string;
   seed: number;
   startedAt: number;
+  /** Set for a Daily Challenge game. */
+  day?: string;
 }
+
+const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
 export function createLeaderboard({ query, secret }: Backend) {
   const sign = (text: string) => createHmac('sha256', secret).update(text).digest('base64url');
@@ -135,7 +151,11 @@ export function createLeaderboard({ query, secret }: Backend) {
   /** The player key is part of what is signed, so a game can only be saved by the browser that started it. */
   const signTicket = (ticket: string, player: string) => sign(`${ticket}~${player}`);
 
+  /** Today's game, the same for everyone. Derived from the secret, so it cannot be known in advance. */
+  const dailySeed = (day: string) => createHmac('sha256', secret).update(`daily ${day}`).digest().readInt32BE(0);
+
   function readTicket(token: string, player: string): Ticket | null {
+    if (token.startsWith('daily~')) return readDailyTicket(token, player);
     const [id, seed, startedAt, signature, ...rest] = token.split('~');
     if (!id || !seed || !startedAt || !signature || rest.length) return null;
     const ticket = `${id}~${seed}~${startedAt}`;
@@ -149,6 +169,17 @@ export function createLeaderboard({ query, secret }: Backend) {
     return { id, seed: Number(seed), startedAt: Number(startedAt) };
   }
 
+  /** Daily tickets name the day instead of a seed: "daily~2026-12-17~<started at>~<signature>". */
+  function readDailyTicket(token: string, player: string): Ticket | null {
+    const [, day, startedAt, signature, ...rest] = token.split('~');
+    if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !startedAt || !signature || rest.length) return null;
+    const expected = Buffer.from(signTicket(`daily~${day}~${startedAt}`, player));
+    const given = Buffer.from(signature);
+    if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+    const id = gameIdFor(hash(`daily ${day} ${player}`));
+    return { id, seed: dailySeed(day), startedAt: Number(startedAt), day };
+  }
+
   async function setUp(): Promise<void> {
     await query(SCHEMA);
     // Scores saved before names had keys.
@@ -157,6 +188,9 @@ export function createLeaderboard({ query, secret }: Backend) {
     }
     await players.forget();
     await players.keepBest(null);
+    const today = dayOf(Date.now());
+    await query("delete from daily_scores where day < $1::date - $2::int", [today, KEEP_DAYS]);
+    await query("delete from daily_starts where day < $1::date - 2", [today]);
   }
 
   let ready: Promise<void> | null = null;
@@ -178,8 +212,19 @@ export function createLeaderboard({ query, secret }: Backend) {
     (await query(TOP, [since])).filter((row) => isClean(String(row.name)));
 
   async function boards() {
-    const [month, all] = await Promise.all([topSince(monthStart()), topSince(ALWAYS)]);
-    return { month, all };
+    const day = dayOf(Date.now());
+    const [month, all, today] = await Promise.all([
+      topSince(monthStart()),
+      topSince(ALWAYS),
+      query(DAILY_TOP, [day]).then((rows) => rows.filter((row) => isClean(String(row.name)))),
+    ]);
+    return { month, all, today, day };
+  }
+
+  /** Where a player's score on a day puts them, or null if they have not saved one. */
+  async function dailyPlacement(day: string, key: string) {
+    const [row] = await query(DAILY_PLACE, [day, key]);
+    return row ? { name: String(row.name), day, today: { best: Number(row.best), rank: Number(row.rank) } } : null;
   }
 
   async function placement(name: string, key: string) {
@@ -204,6 +249,42 @@ export function createLeaderboard({ query, secret }: Backend) {
     return Number(row?.hits) <= max;
   }
 
+  /** Saves a Daily Challenge score: one per player per day. */
+  async function saveDaily(
+    ticket: Ticket,
+    game: { score: number; tiles: { value: number }[] },
+    moves: number,
+    name: string,
+    player: string,
+    rename: boolean,
+    address: string,
+  ): Promise<Response> {
+    const day = ticket.day!;
+    const age = daysBetween(day, dayOf(Date.now()));
+    if (age < 0 || age > GRACE_DAYS) return refuse(422, 'That daily challenge is over. Try today’s!');
+
+    const me = await players.find(player);
+    const already = me && (await query('select game_id from daily_scores where day = $1::date and name_key = $2', [day, me.key]))[0];
+    if (!already) {
+      if (!(await withinQuota(address, 'saves', SAVED_PER_HOUR, HOUR_MS))) return slowDown();
+      const mayStart = () => withinQuota(address, 'names', NEW_NAMES_PER_DAY, DAY_MS);
+      const outcome = await players.settle(player, name, rename, mayStart);
+      if (outcome.problem !== undefined) return json({ error: outcome.problem, from: outcome.from }, 409);
+      await query(
+        `insert into daily_scores (day, name_key, name, game_id, score, tile, moves)
+         values ($1::date, $2, $3, $4, $5, $6, $7) on conflict (day, name_key) do nothing`,
+        [day, outcome.key, name, ticket.id, game.score, Math.max(...game.tiles.map((t) => t.value)), moves],
+      );
+    } else if (already.game_id !== ticket.id) {
+      // Another of this player's devices got there first.
+      return refuse(409, 'You already saved today’s challenge. Come back tomorrow for a new one!');
+    }
+    // Sending the same game again, after a lost connection, only repeats the answer.
+    const key = me?.key ?? (await players.find(player))!.key;
+    const [placement, lists] = await Promise.all([dailyPlacement(day, key), boards()]);
+    return json({ placement, boards: lists });
+  }
+
   /** Runs a handler and hides database errors from players. */
   async function guard(handler: () => Promise<Response>): Promise<Response> {
     try {
@@ -214,11 +295,35 @@ export function createLeaderboard({ query, secret }: Backend) {
     }
   }
 
+  /**
+   * Deals today's challenge. A browser that already started it gets the same
+   * ticket back, and a player who already saved today hears how it went.
+   */
+  const startDaily = (player: string) =>
+    guard(async () => {
+      await prepare();
+      const day = dayOf(Date.now());
+      const me = await players.find(player);
+      const done = me && (await dailyPlacement(day, me.key));
+      if (done) return json({ day, done });
+      await query(
+        'insert into daily_starts (day, browser, started_at) values ($1::date, $2, $3) on conflict do nothing',
+        [day, hash(player), Date.now()],
+      );
+      const [row] = await query('select started_at from daily_starts where day = $1::date and browser = $2', [
+        day,
+        hash(player),
+      ]);
+      const ticket = `daily~${day}~${row!.started_at}`;
+      return json({ day, seed: dailySeed(day), token: `${ticket}~${signTicket(ticket, player)}` });
+    });
+
   return {
     async start(request: Request): Promise<Response> {
       if (fromElsewhere(request)) return refuse(403, 'Play on the game’s own site.');
       if (!withinLimit(addressOf(request), 'start', STARTS_PER_MINUTE)) return slowDown();
-      const { player, hello } = (await readBody(request)) ?? {};
+      const body = await readBody(request);
+      const { player, hello } = body ?? {};
       if (typeof player !== 'string' || !PLAYER_KEY.test(player)) {
         return refuse(400, 'The game was updated. Refresh the page to play.');
       }
@@ -228,6 +333,7 @@ export function createLeaderboard({ query, secret }: Backend) {
           .then(() => players.markSeen(player))
           .catch(console.error);
       }
+      if (body?.daily === true) return startDaily(player);
       const seed = randomInt(-(2 ** 31), 2 ** 31);
       const ticket = `${randomUUID()}~${seed}~${Date.now()}`;
       return json({ seed, token: `${ticket}~${signTicket(ticket, player)}` });
@@ -269,6 +375,7 @@ export function createLeaderboard({ query, secret }: Backend) {
         if (canMove(game.tiles)) return refuse(422, 'Finish the game before saving your score.');
 
         await prepare();
+        if (ticket.day) return saveDaily(ticket, game, moves.length, name, player, rename === true, address);
 
         // A game counts once. Sending it again, after a lost connection, only repeats the answer.
         const [saved] = await query('select name, name_key from scores where game_id = $1', [ticket.id]);

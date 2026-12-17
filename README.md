@@ -6,16 +6,17 @@ Slide the tiles, join matching numbers and make 2048. A fast, warm take on the c
 
 ![The game on a desktop, with tiles from 2 up to 1024](docs/game.png)
 
-## Two ways to play
+## Three ways to play
 
 - **Classic:** relax, with up to 20 undos.
 - **Ranked:** no undo. Play until no moves are left, then save your score with a nickname.
+- **Daily Challenge:** everyone gets the same game each day, and one try. A new one starts at midnight UTC.
 
 ## Features
 
 - Smooth sliding tiles that never make a fast player wait
 - Arrow keys, WASD (ZQSD on AZERTY keyboards) or swipes
-- A leaderboard for this month and one for all time
+- Leaderboards for today's challenge, this month and all time
 - Your game is still there after a refresh
 - Light and dark mode, and soft keyboard-style sounds (off until you turn them on)
 - Works with a keyboard, a screen reader and reduced-motion settings
@@ -69,6 +70,7 @@ To put your own copy online, import the repository on Vercel and connect a Neon 
 | `src/board.ts` | Drawing and animating the tiles |
 | `src/main.ts` | Modes, saving and the screens |
 | `server/leaderboard.ts` | Dealing ranked games and checking scores |
+| `server/daily.ts` | The Daily Challenge |
 | `server/players.ts` | Names, name changes and recovery codes |
 | `server/words.ts` | Words that are not allowed in nicknames |
 | `api/` | The addresses the browser talks to |

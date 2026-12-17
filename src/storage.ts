@@ -13,14 +13,20 @@ interface Place {
   rank: number;
 }
 
+/** Where a saved score landed. Ranked scores have a month and all time; daily ones have their day. */
 export interface Placement {
   name: string;
-  month: Place | null;
-  all: Place;
+  month?: Place | null;
+  all?: Place;
+  today?: Place;
+  day?: string;
 }
 
+/** A Ranked or Daily game, dealt by the server. */
 export interface RankedGame {
   state: GameState;
+  /** The day of a Daily Challenge game, as "2026-12-17". */
+  day?: string;
   /** Signed by the server; proves which seed this game was dealt. */
   token: string;
   /** Milliseconds before each move, so the server can tell people from scripts. */
@@ -92,10 +98,12 @@ export function playerKey(): string {
   return key;
 }
 
-/** Ranked games are rebuilt from their moves, exactly as the server will do. */
-export function loadRanked(): RankedGame | null {
+export type Online = 'ranked' | 'daily';
+
+/** Ranked and Daily games are rebuilt from their moves, exactly as the server will do. */
+export function loadOnline(kind: Online): RankedGame | null {
   try {
-    const { seed, moves, keepPlaying, token, gaps, placement } = JSON.parse(load('ranked') ?? '{}');
+    const { seed, moves, keepPlaying, token, gaps, placement, day } = JSON.parse(load(kind) ?? '{}');
     if (!Number.isInteger(seed) || typeof moves !== 'string' || typeof token !== 'string') return null;
     if (!Array.isArray(gaps) || gaps.length !== moves.length) return null;
     const state = replay(seed, moves);
@@ -104,14 +112,15 @@ export function loadRanked(): RankedGame | null {
       state: { ...state, keepPlaying: keepPlaying === true },
       token,
       gaps,
-      placement: placement?.all ? placement : null,
+      placement: placement?.all || placement?.today ? placement : null,
+      ...(kind === 'daily' && typeof day === 'string' ? { day } : {}),
     };
   } catch {
     return null;
   }
 }
 
-export function saveRanked({ state, token, gaps, placement }: RankedGame): void {
+export function saveOnline(kind: Online, { state, token, gaps, placement, day }: RankedGame): void {
   const { seed, moves, keepPlaying } = state;
-  save('ranked', JSON.stringify({ seed, moves, keepPlaying, token, gaps, placement }));
+  save(kind, JSON.stringify({ seed, moves, keepPlaying, token, gaps, placement, day }));
 }

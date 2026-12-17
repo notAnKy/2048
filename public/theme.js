@@ -6,7 +6,7 @@
     mode = localStorage.getItem('2048:mode');
   } catch (e) {}
   // New visitors start in Ranked, as in main.ts.
-  document.documentElement.dataset.mode = mode === 'classic' ? 'classic' : 'ranked';
+  document.documentElement.dataset.mode = mode === 'classic' || mode === 'daily' ? mode : 'ranked';
   if (theme !== 'light' && theme !== 'dark') {
     theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }

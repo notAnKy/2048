@@ -258,7 +258,7 @@ dd {
 
 .modes button {
   height: 2.25rem;
-  padding: 0 0.875rem;
+  padding: 0 0.75rem;
   border: 0;
   border-radius: 0.6875rem;
   color: var(--ink);
@@ -272,10 +272,18 @@ dd {
   background: var(--page);
 }
 
-[data-mode='ranked'] .for-classic,
-[data-mode='ranked'] #undo,
-[data-mode='classic'] .for-ranked {
+:root:not([data-mode='classic']) .for-classic,
+:root:not([data-mode='classic']) #undo,
+:root:not([data-mode='ranked']) .for-ranked,
+:root:not([data-mode='daily']) .for-daily,
+[data-mode='daily'] #new-game {
   display: none;
+}
+
+.daily-date {
+  margin: 0;
+  font: 400 1.25rem/2.75rem var(--display);
+  white-space: nowrap;
 }
 
 /* ---------- Buttons ---------- */

@@ -1,7 +1,8 @@
 import { inject } from '@vercel/analytics';
 import { injectSpeedInsights } from '@vercel/speed-insights';
-import { ApiError, startRanked, submitScore, type Boards } from './api';
+import { ApiError, startGame, submitScore, type Boards } from './api';
 import { Board } from './board';
+import { nextChallenge, todayUTC } from './daily';
 import { celebrate, floatPoints } from './effects';
 import { move, newGame, statusOf, type Direction, type GameState } from './engine';
 import { listen } from './input';
@@ -12,16 +13,20 @@ import { playMerge, playOver, playSlide, playWin, setSound, unlockSound } from '
 import {
   load,
   loadClassic,
-  loadRanked,
+  loadOnline,
   playerKey,
   save,
   saveClassic,
-  saveRanked,
+  saveOnline,
   type ClassicGame,
+  type Online,
+  type Placement,
   type RankedGame,
 } from './storage';
 
-type Mode = 'classic' | 'ranked';
+type Mode = 'classic' | Online;
+const MODES: Mode[] = ['classic', 'ranked', 'daily'];
+const BEST_KEY: Record<Mode, string> = { classic: 'best', ranked: 'ranked-best', daily: 'daily-best' };
 
 const UNDO_LIMIT = 20;
 const DAY_MS = 86_400_000;
@@ -33,6 +38,8 @@ const ui = {
   best: $('best'),
   classic: $<HTMLButtonElement>('mode-classic'),
   ranked: $<HTMLButtonElement>('mode-ranked'),
+  daily: $<HTMLButtonElement>('mode-daily'),
+  dailyDate: $('daily-date'),
   leaders: $<HTMLButtonElement>('open-leaders'),
   undo: $<HTMLButtonElement>('undo'),
   newGame: $<HTMLButtonElement>('new-game'),
@@ -56,17 +63,24 @@ const format = new Intl.NumberFormat('en').format;
 const randomSeed = () => crypto.getRandomValues(new Int32Array(1))[0]!;
 
 /** New visitors start in Ranked. After that the game remembers the mode they last picked. */
-let mode: Mode = load('mode') === 'classic' ? 'classic' : 'ranked';
+let mode: Mode = MODES.find((known) => known === load('mode')) ?? 'ranked';
 let classic: ClassicGame = loadClassic() ?? { state: newGame(randomSeed()), history: [] };
-/** Null until the server has dealt a first ranked game. */
-let ranked: RankedGame | null = loadRanked();
+/** Games dealt by the server, null until there is one. */
+const online: Record<Online, RankedGame | null> = { ranked: loadOnline('ranked'), daily: loadOnline('daily') };
+/** Today's challenge, when it was already played on another device of this player. */
+let dailyDone: Placement | null = null;
 
-const best: Record<Mode, number> = {
-  classic: Math.max(Number(load('best')) || 0, classic.state.score),
-  ranked: Math.max(Number(load('ranked-best')) || 0, ranked?.state.score ?? 0),
-};
+const best = Object.fromEntries(
+  MODES.map((kind) => [kind, Math.max(Number(load(BEST_KEY[kind])) || 0, currentOf(kind)?.score ?? 0)]),
+) as Record<Mode, number>;
 
-const currentState = (): GameState | null => (mode === 'classic' ? classic.state : (ranked?.state ?? null));
+function currentOf(kind: Mode): GameState | null {
+  return kind === 'classic' ? classic.state : (online[kind]?.state ?? null);
+}
+
+/** The Ranked or Daily game on screen, if that is the mode. */
+const onlineGame = (): RankedGame | null => (mode === 'classic' ? null : online[mode]);
+const currentState = () => currentOf(mode);
 
 /* ---------- Saving on this device ---------- */
 
@@ -75,9 +89,10 @@ let saveTimer = 0;
 function saveNow(): void {
   clearTimeout(saveTimer);
   saveTimer = 0;
+  const game = onlineGame();
   if (mode === 'classic') saveClassic(classic);
-  else if (ranked) saveRanked(ranked);
-  save(mode === 'classic' ? 'best' : 'ranked-best', String(best[mode]));
+  else if (game) saveOnline(mode, game);
+  save(BEST_KEY[mode], String(best[mode]));
 }
 
 /** Waits for a pause in play so saving never costs a frame mid-move. */
@@ -98,8 +113,9 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- Game ---------- */
 
 function setState(next: GameState): void {
+  const game = onlineGame();
   if (mode === 'classic') classic.state = next;
-  else if (ranked) ranked.state = next;
+  else if (game) game.state = next;
   best[mode] = Math.max(best[mode], next.score);
 }
 
@@ -137,7 +153,7 @@ let lastMoveAt = performance.now();
 
 function timeMove(): void {
   const now = performance.now();
-  ranked?.gaps.push(Math.floor(now - lastMoveAt));
+  onlineGame()?.gaps.push(Math.floor(now - lastMoveAt));
   lastMoveAt = now;
 }
 
@@ -164,44 +180,56 @@ function newClassicGame(): void {
 
 let deals = 0;
 
-/** Asks the server for a new game. The old one is kept until that has worked. */
-async function newRankedGame(): Promise<void> {
+/** Asks the server for a game. A Ranked player keeps the old game until that has worked. */
+async function newOnlineGame(kind: Online): Promise<void> {
   const deal = ++deals;
-  if (!ranked) {
+  if (!online[kind]) {
     board.show([], true);
     update();
   }
   showResult({ title: 'Starting…' });
   try {
     const sayHello = load('name') !== null && Date.now() - Number(load('seen')) > DAY_MS;
-    const { seed, token } = await startRanked(playerKey(), sayHello);
+    const dealt = await startGame(playerKey(), sayHello, kind === 'daily');
     if (sayHello) save('seen', String(Date.now()));
     if (deal !== deals) return;
-    ranked = { state: newGame(seed), token, gaps: [], placement: null };
-    lastMoveAt = performance.now();
-    saveRanked(ranked);
-    if (mode !== 'ranked') return;
-    ui.announcer.textContent = 'New ranked game.';
+    if (dealt.done) {
+      dailyDone = dealt.done;
+      if (mode === 'daily') showDailyDone();
+      return;
+    }
+    const known = online[kind];
+    // The same daily game, if this browser's clock disagreed about the day.
+    if (!(kind === 'daily' && known?.day === dealt.day && known?.token === dealt.token)) {
+      online[kind] = { state: newGame(dealt.seed!), token: dealt.token!, gaps: [], placement: null, day: dealt.day };
+      lastMoveAt = performance.now();
+      saveOnline(kind, online[kind]);
+    }
+    if (mode !== kind) return;
+    ui.announcer.textContent = kind === 'daily' ? 'Today’s challenge.' : 'New ranked game.';
     showGame();
   } catch (error) {
-    if (deal !== deals || mode !== 'ranked') return;
+    if (deal !== deals || mode !== kind) return;
     showResult({
       title: 'No game yet',
       text: (error as Error).message,
-      primary: ['Try again', () => void newRankedGame()],
-      secondary: ranked ? ['Back to my game', showGame] : ['Play Classic', () => setMode('classic')],
+      primary: ['Try again', () => void newOnlineGame(kind)],
+      secondary:
+        kind === 'ranked' && online.ranked ? ['Back to my game', showGame] : ['Play Classic', () => setMode('classic')],
     });
   }
 }
 
 function askForNewGame(): void {
   if (mode === 'classic') return newClassicGame();
-  if (!ranked || !ranked.state.moves || ranked.placement) return void newRankedGame();
+  if (mode === 'daily') return; // one try a day
+  const game = online.ranked;
+  if (!game || !game.state.moves || game.placement) return void newOnlineGame('ranked');
   showResult({
     title: 'Start over?',
     text: 'You will lose this ranked game and its score.',
     primary: ['Keep this game', showGame],
-    secondary: ['Start over', () => void newRankedGame()],
+    secondary: ['Start over', () => void newOnlineGame('ranked')],
   });
 }
 
@@ -216,7 +244,7 @@ function keepPlaying(): void {
 function setMode(next: Mode): void {
   if (next === mode) return;
   savePending();
-  deals++; // forget any ranked game still on its way
+  deals++; // forget any game still on its way
   mode = next;
   save('mode', mode);
   showMode();
@@ -226,10 +254,17 @@ function setMode(next: Mode): void {
 
 function showMode(): void {
   document.documentElement.dataset.mode = mode;
-  ui.classic.setAttribute('aria-pressed', String(mode === 'classic'));
-  ui.ranked.setAttribute('aria-pressed', String(mode === 'ranked'));
-  if (mode === 'ranked' && !ranked) void newRankedGame();
-  else showGame();
+  ui.dailyDate.textContent = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(
+    new Date(),
+  );
+  for (const kind of MODES) ui[kind].setAttribute('aria-pressed', String(mode === kind));
+  if (mode === 'ranked' && !online.ranked) return void newOnlineGame('ranked');
+  if (mode === 'daily') {
+    if (online.daily?.day === todayUTC()) return showGame();
+    if (dailyDone?.day === todayUTC()) return showDailyDone();
+    return void newOnlineGame('daily');
+  }
+  showGame();
 }
 
 /** Draws the current game from scratch. */
@@ -320,7 +355,7 @@ function showOver(): void {
       primary: ['New game', newClassicGame],
       secondary: classic.history.length ? ['Undo last move', undo] : undefined,
     });
-  } else if (ranked!.placement) {
+  } else if (onlineGame()!.placement) {
     return showPlacement(); // already saved and already heard
   } else {
     showSaveForm();
@@ -336,30 +371,56 @@ function showSaveForm(): void {
     title: 'No moves left',
     text: scoreLine(),
     form: true,
-    secondary: ['New game', () => void newRankedGame()],
+    secondary: mode === 'ranked' ? ['New game', () => void newOnlineGame('ranked')] : undefined,
   });
 }
 
 function showPlacement(boards?: Boards): void {
-  const { name, month, all } = ranked!.placement!;
-  const { score } = ranked!.state;
-  const best = month ?? all;
+  const game = onlineGame()!;
+  const { name, month, all, today } = game.placement!;
+  const { score } = game.state;
+
+  if (today) {
+    showResult({
+      title: `Number ${format(today.rank)} today`,
+      text: `${format(score)} points saved for ${name}. ${nextChallenge()}`,
+      primary: ['See leaderboard', () => openLeaders(boards, 'today')],
+      secondary: ['Play Ranked', () => setMode('ranked')],
+    });
+    return;
+  }
+  const best = month ?? all!;
   const period = month ? 'this month' : 'of all time';
-  const overall = month ? ` Number ${format(all.rank)} of all time.` : '';
+  const overall = month ? ` Number ${format(all!.rank)} of all time.` : '';
   const improved = best.best <= score;
   showResult({
     title: improved ? `Number ${format(best.rank)} ${period}` : 'Score saved',
     text: improved
       ? `${format(score)} points saved for ${name}.${overall}`
       : `Your best ${period} is still ${format(best.best)}, at number ${format(best.rank)}.`,
-    primary: ['See leaderboard', () => openLeaders(boards)],
-    secondary: ['New game', () => void newRankedGame()],
+    primary: ['See leaderboard', () => openLeaders(boards, 'month')],
+    secondary: ['New game', () => void newOnlineGame('ranked')],
+  });
+}
+
+/** Today's challenge was already played, on another device of this player. */
+function showDailyDone(): void {
+  const { name, today } = dailyDone!;
+  board.show([], true);
+  update();
+  showResult({
+    title: 'You played today',
+    text: `${name} scored ${format(today!.best)}, number ${format(today!.rank)} today. ${nextChallenge()}`,
+    primary: ['See leaderboard', () => openLeaders(undefined, 'today')],
+    secondary: ['Play Ranked', () => setMode('ranked')],
   });
 }
 
 async function submit(name: string, rename = false): Promise<void> {
-  const game = ranked;
-  if (!game || ui.saveButton.disabled) return;
+  const kind = mode;
+  const game = onlineGame();
+  if (kind === 'classic' || !game || ui.saveButton.disabled) return;
+  const stillHere = () => game === online[kind] && mode === kind;
   ui.saveButton.disabled = true;
   ui.saveButton.textContent = 'Saving…';
   ui.saveError.textContent = '';
@@ -375,16 +436,15 @@ async function submit(name: string, rename = false): Promise<void> {
     });
     game.placement = placement;
     save('name', placement.name);
-    if (game !== ranked) return;
-    saveRanked(game);
-    if (mode === 'ranked') showPlacement(boards);
+    saveOnline(kind, game);
+    if (stillHere()) showPlacement(boards);
   } catch (error) {
-    if (game !== ranked || mode !== 'ranked') return;
+    if (!stillHere()) return;
     if (error instanceof ApiError && error.from) return askToRename(error.from, name);
     // This tab may have been open since before the name was changed elsewhere.
     if (error instanceof ApiError && name === load('name')) {
       const current = await syncName();
-      if (current && current !== name && game === ranked && mode === 'ranked') {
+      if (current && current !== name && stillHere()) {
         ui.saveButton.disabled = false;
         return submit(current);
       }
@@ -435,7 +495,8 @@ ui.sound.onclick = () => {
 };
 ui.classic.onclick = () => setMode('classic');
 ui.ranked.onclick = () => setMode('ranked');
-ui.leaders.onclick = () => openLeaders();
+ui.daily.onclick = () => setMode('daily');
+ui.leaders.onclick = () => openLeaders(undefined, mode === 'daily' ? 'today' : undefined);
 ui.undo.onclick = undo;
 ui.newGame.onclick = askForNewGame;
 ui.save.onsubmit = (event) => {

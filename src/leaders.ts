@@ -1,8 +1,10 @@
 import { fetchBoards, type Boards, type LeaderRow } from './api';
+import { nextChallenge } from './daily';
 import { openProfile, syncName } from './profile';
 import { load } from './storage';
 
-type Period = keyof Boards;
+export type Period = 'today' | 'month' | 'all';
+const PERIODS: Period[] = ['today', 'month', 'all'];
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const dialog = $<HTMLDialogElement>('leaders');
@@ -10,7 +12,7 @@ const list = $('leaders-list');
 const note = $('leaders-note');
 const message = $('leaders-message');
 const retry = message.querySelector('button')!;
-const tabs: Record<Period, HTMLElement> = { month: $('leaders-month'), all: $('leaders-all') };
+const tabs: Record<Period, HTMLElement> = { today: $('leaders-today'), month: $('leaders-month'), all: $('leaders-all') };
 const format = new Intl.NumberFormat('en').format;
 
 let period: Period = 'month';
@@ -50,16 +52,18 @@ function drawRow(row: LeaderRow, index: number, me: string | undefined): HTMLEle
 }
 
 function draw(): void {
-  for (const key of ['month', 'all'] as const) tabs[key].setAttribute('aria-pressed', String(key === period));
-  note.textContent = period === 'month' ? `Starts fresh on ${nextRace()}.` : '';
+  for (const key of PERIODS) tabs[key].setAttribute('aria-pressed', String(key === period));
+  note.textContent =
+    period === 'today' ? nextChallenge() : period === 'month' ? `Starts fresh on ${nextRace()}.` : '';
   if (!boards) return;
 
   const name = load('name');
   const me = name?.toLowerCase();
   $('leaders-me').textContent = name ? `You play as ${name}.` : 'Played on another device?';
-  const rows = boards[period];
+  const rows = boards[period] ?? [];
   list.replaceChildren(...rows.map((row, index) => drawRow(row, index, me)));
   if (rows.length) say(null);
+  else if (period === 'today') say('Nobody has played today’s challenge yet. Be the first!');
   else if (period === 'month') say('No scores yet this month. Finish a ranked game to take first place.');
   else say('No scores yet. Finish a ranked game to take first place.');
   list.querySelector('.mine')?.scrollIntoView({ block: 'center' });
@@ -81,8 +85,9 @@ async function refresh(): Promise<void> {
   }
 }
 
-/** Opens the leaderboard. Pass boards to show what the server just sent. */
-export function openLeaders(latest?: Boards): void {
+/** Opens the leaderboard, on a tab if given. Pass boards to show what the server just sent. */
+export function openLeaders(latest?: Boards, tab?: Period): void {
+  if (tab) period = tab;
   if (!dialog.open) {
     dialog.showModal();
     void syncName();
@@ -93,7 +98,7 @@ export function openLeaders(latest?: Boards): void {
   draw();
 }
 
-for (const key of ['month', 'all'] as const) {
+for (const key of PERIODS) {
   tabs[key].onclick = () => {
     period = key;
     draw();

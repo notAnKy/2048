@@ -74,7 +74,7 @@ beforeAll(async () => {
 afterAll(() => db.close());
 
 beforeEach(async () => {
-  await db.exec('drop table if exists scores, devices, held_names, players, saves_per_hour, counters');
+  await db.exec('drop table if exists daily_scores, daily_starts, scores, devices, held_names, players, saves_per_hour, counters');
   vi.useFakeTimers({ toFake: ['Date'] });
   board = create();
 });
@@ -90,7 +90,7 @@ describe('saving a score', () => {
     const place = { best: game.score, rank: 1 };
     expect(body.placement).toEqual({ name: 'Mo Ali', month: place, all: place });
     const row = { name: 'Mo Ali', score: game.score, tile: Math.max(...game.tiles.map((t) => t.value)) };
-    expect(await top()).toEqual({ month: [row], all: [row] });
+    expect(await top()).toMatchObject({ month: [row], all: [row], today: [] });
   });
 
   it('keeps one row per player, with their best score', async () => {

@@ -41,12 +41,24 @@ const post = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-/** Asks for a new ranked game, which only this browser can save. `hello` tells the server the player is still around. */
-export const startRanked = (player: string, hello: boolean) =>
-  call<{ seed: number; token: string }>('/api/start', post({ player, hello }));
+/** What the server deals: a game, or for the Daily Challenge news that it was already played today. */
+export interface Deal {
+  seed?: number;
+  token?: string;
+  day?: string;
+  done?: Placement;
+}
 
-/** Best scores of this month and of all time. */
+/**
+ * Asks for a new Ranked game, or today's Daily Challenge, which only this
+ * browser can save. `hello` tells the server the player is still around.
+ */
+export const startGame = (player: string, hello: boolean, daily: boolean) =>
+  call<Deal>('/api/start', post({ player, hello, daily }));
+
+/** Best scores of today's challenge, this month and all time. */
 export interface Boards {
+  today?: LeaderRow[];
   month: LeaderRow[];
   all: LeaderRow[];
 }

@@ -33,14 +33,20 @@
           <div class="modes" role="group" aria-label="Game mode">
             <button id="mode-classic" type="button" aria-pressed="false">Classic</button>
             <button id="mode-ranked" type="button" aria-pressed="true">Ranked</button>
+            <button id="mode-daily" type="button" aria-pressed="false">Daily</button>
           </div>
-          <button class="button quiet" id="open-leaders" type="button">Leaderboard</button>
+          <button class="icon-button" id="open-leaders" type="button" aria-label="Leaderboard" title="Leaderboard">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4m-3.5 3h7M10 17h4" />
+            </svg>
+          </button>
         </div>
 
         <div class="row">
           <div class="actions">
             <button class="button quiet" id="undo" type="button">Undo</button>
             <button class="button" id="new-game" type="button">New game</button>
+            <p class="for-daily daily-date" id="daily-date"></p>
           </div>
 
           <div class="tools">
@@ -113,6 +119,7 @@
           Matching tiles join.
         </span>
         <span class="for-ranked">No undo here. Play until no moves are left, then save your score to the leaderboard.</span>
+        <span class="for-daily">Everyone gets the same game today, and you get one try. Make it count!</span>
       </p>
 
       <p class="visually-hidden" id="announcer" aria-live="polite"></p>
@@ -127,6 +134,7 @@
       </div>
       <div class="leaders-tabs">
         <div class="modes" role="group" aria-label="Period">
+          <button id="leaders-today" type="button" aria-pressed="false">Today</button>
           <button id="leaders-month" type="button" aria-pressed="true">This month</button>
           <button id="leaders-all" type="button" aria-pressed="false">All time</button>
         </div>

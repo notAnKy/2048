@@ -69,6 +69,7 @@ const FIND = `
   select p.name_key as key,
     coalesce(
       (select s.name from scores s where s.name_key = p.name_key order by s.created_at desc limit 1),
+      (select d.name from daily_scores d where d.name_key = p.name_key order by d.created_at desc limit 1),
       p.name_key
     ) as name,
     case when p.renamed_at > now() - ${RENAME_WAIT} then p.renamed_at + ${RENAME_WAIT} end as locked_until
@@ -161,7 +162,10 @@ export function createPlayers(query: Query) {
 
     if (me?.key === key) {
       // Same name, perhaps with other capitals or spaces.
-      if (me.name !== name) await query('update scores set name = $2 where name_key = $1', [key, name]);
+      if (me.name !== name) {
+        await query('update scores set name = $2 where name_key = $1', [key, name]);
+        await query('update daily_scores set name = $2 where name_key = $1', [key, name]);
+      }
       await markSeen(secret);
       return { key };
     }
@@ -188,7 +192,10 @@ export function createPlayers(query: Query) {
     await clearLeftovers(key);
     try {
       const [result] = await query(RENAME, [me.key, key, name]);
-      return result?.moved ? { key } : { problem: 'Your name was just changed. Try again in a moment.' };
+      if (!result?.moved) return { problem: 'Your name was just changed. Try again in a moment.' };
+      // The key itself followed along with the player; this is just how the name looks.
+      await query('update daily_scores set name = $2 where name_key = $1', [key, name]);
+      return { key };
     } catch (error) {
       if ((error as { code?: string }).code === '23505') return { problem: TAKEN }; // someone was a moment faster
       throw error;
@@ -240,6 +247,13 @@ export function createPlayers(query: Query) {
          on conflict (key) do update set name_key = excluded.name_key`,
         [old.key, key],
       );
+      // Daily scores move too. If both played the same day, the score of the player kept stays.
+      await query(
+        `delete from daily_scores d where d.name_key = $1
+         and exists (select 1 from daily_scores t where t.name_key = $2 and t.day = d.day)`,
+        [old.key, key],
+      );
+      await query('update daily_scores set name_key = $2 where name_key = $1', [old.key, key]);
       await query(
         `with moved as (
            update scores set name_key = $2, name = coalesce(
