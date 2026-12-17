@@ -55,7 +55,8 @@ const board = new Board($('board'), $('tiles'));
 const format = new Intl.NumberFormat('en').format;
 const randomSeed = () => crypto.getRandomValues(new Int32Array(1))[0]!;
 
-let mode: Mode = load('mode') === 'ranked' ? 'ranked' : 'classic';
+/** New visitors start in Ranked. After that the game remembers the mode they last picked. */
+let mode: Mode = load('mode') === 'classic' ? 'classic' : 'ranked';
 let classic: ClassicGame = loadClassic() ?? { state: newGame(randomSeed()), history: [] };
 /** Null until the server has dealt a first ranked game. */
 let ranked: RankedGame | null = loadRanked();
